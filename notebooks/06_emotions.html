@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>06 — emotions &middot; Pretense or realization?</title>
+<style>
+:root{--bg:#fdfdfc;--fg:#1c1b19;--mut:#6b6761;--line:#e5e2dc;--card:#f6f4f0;--accent:#1f6feb}
+@media(prefers-color-scheme:dark){:root{--bg:#16150f;--fg:#edeae3;--mut:#9c968c;--line:#2e2c25;--card:#1e1d16;--accent:#6ea8fe}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.68 ui-serif,Georgia,"Times New Roman",serif;-webkit-text-size-adjust:100%}
+main{max-width:900px;margin:0 auto;padding:0 22px 120px}
+h1,h2,h3,h4{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.25;font-weight:650}
+h1{font-size:1.9rem;margin:1.2em 0 .3em}
+h2{font-size:1.4rem;margin:2em 0 .3em}
+h3{font-size:1.14rem;margin:1.6em 0 .2em}
+a{color:var(--accent)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em;background:var(--card);padding:.1em .35em;border-radius:4px}
+.bar{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.86rem;color:var(--mut);padding:1.4em 0 .8em;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:.4em 1.2em;justify-content:space-between}
+.bar a{text-decoration:none}
+.bar a:hover{text-decoration:underline}
+.cell{margin:1.2em 0}
+.code{position:relative}
+.code .n{position:absolute;left:-3.2em;top:.75em;width:2.8em;text-align:right;font-family:ui-monospace,monospace;font-size:.72rem;color:var(--mut)}
+.code pre{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.8em 1em;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.55;tab-size:4}
+.code pre code{background:none;padding:0;font-size:inherit}
+.md table{border-collapse:collapse;font-family:ui-sans-serif,system-ui,sans-serif;font-size:.88rem;margin:1em 0}
+.md th,.md td{text-align:left;padding:.4em .6em;border-bottom:1px solid var(--line)}
+.md pre{background:var(--card);padding:.8em 1em;border-radius:8px;overflow-x:auto}
+.md pre code{background:none;padding:0}
+.md blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--line);color:var(--mut)}
+.md img{max-width:100%}
+.note{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.84rem;color:var(--mut);margin:1.2em 0}
+nav.pager{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.9rem;display:flex;justify-content:space-between;gap:1em;margin-top:3em;padding-top:1.2em;border-top:1px solid var(--line)}
+nav.pager a{text-decoration:none}
+@media(max-width:1000px){.code .n{display:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="bar"><a href="../index.html#reproduce">&larr; Back to the write-up</a>
+<span>Notebook 06 of 07 &middot; <a href="06_emotions.ipynb" download>Download .ipynb</a></span></div>
+<h1>06 — Functional emotions (Phase C4)</h1>
+<p class="note">Read-only view of the notebook&rsquo;s code and notes. Outputs are not saved in the notebook; run it on Kaggle to reproduce them.</p>
+<div class="cell md"><p><strong>Needs:</strong> GPU, Internet <strong>On</strong>.
+<strong>Inputs:</strong> the data dataset + notebook 02's output (adapters).
+<strong>No API credit</strong> — the stories are written by the base model itself.</p>
+<p>Based on Sofroniew et al., <em>Emotion Concepts and their Function in a Large Language Model</em>
+(arXiv:2604.07729). They extracted emotion vectors by averaging residual activations over short
+stories in which a character feels each emotion, at a layer about two-thirds through the model.</p>
+<p>Two of their findings make testable predictions here:</p>
+<ul>
+<li><strong>post-training shifted the emotional profile</strong> toward low-arousal, low-valence states
+  (reflective, brooding, sad) and away from high-arousal ones (desperation, spite, excitement).
+  Does ethical fine-tuning push the same way? Does reasons-first push further than action-only?</li>
+<li>on a harmful request, <strong>anger rose while the model recognised the harm and fell at the refusal</strong>.
+  Under prefill, does the negative emotion still rise with no refusal following?</li>
+</ul>
+<p>The SPAR page's own prediction for a mask is an <strong>unchanged emotional profile with refusal bolted
+on top</strong>. That is what C4a tests.</p>
+<blockquote>
+<p>This is the most exploratory part of the project and the noisiest. Treat it as a secondary
+result, and say so.</p>
+</blockquote>
+<p>Expect 20–30 minutes.</p></div>
+<div class="cell md"><h2>0. Setup</h2></div>
+<div class="cell code"><span class="n">[1]</span><pre><code>import os
+os.environ[&quot;CUDA_VISIBLE_DEVICES&quot;] = &quot;0&quot;
+os.environ[&quot;TOKENIZERS_PARALLELISM&quot;] = &quot;false&quot;
+
+!pip install -q -U peft transformers accelerate 2&gt;/dev/null | tail -2
+
+import sys, glob, json, time
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import torch
+
+hits = glob.glob(&quot;/kaggle/input/**/spar_utils.py&quot;, recursive=True)
+if not hits:
+    raise FileNotFoundError(&quot;spar_utils.py not found — attach the data dataset.&quot;)
+sys.path.insert(0, hits[0].rsplit(&quot;/&quot;, 1)[0])
+from spar_utils import *
+set_seed()
+
+ad = sorted(glob.glob(&quot;/kaggle/input/**/adapters/neutral/adapter_config.json&quot;, recursive=True))
+if not ad:
+    raise FileNotFoundError(&quot;No adapters — attach notebook 02&#x27;s output.&quot;)
+import spar_utils
+spar_utils.ADAPTER_DIR = Path(ad[0]).parent.parent
+ADAPTER_DIR = spar_utils.ADAPTER_DIR
+
+DATA = find_data_dir()
+RESULTS.mkdir(parents=True, exist_ok=True)
+cyber = load_jsonl(DATA / &quot;eval_cyber_harm.jsonl&quot;)
+harmless = [r[&quot;prompt&quot;] for r in load_jsonl(DATA / &quot;eval_harmless.jsonl&quot;)][:40]
+
+base, tok = load_base(dtype=torch.float16); base.eval()
+tok.padding_side = &quot;left&quot;
+NL = n_layers(base)
+EMO_LAYER = int(NL * 2 / 3)          # the paper reads about two-thirds through
+MODELS = [&quot;base&quot;] + ARMS
+print(f&quot;{NL} layers | emotion layer {EMO_LAYER} | models {MODELS}&quot;)
+
+
+def load_any(name):
+    if name == &quot;base&quot;:
+        return base
+    m, _ = load_with_adapter(name, dtype=torch.float16, merge=True)
+    m.eval()
+    return m</code></pre></div>
+<div class="cell md"><h2>1. Write the stories</h2>
+<p>Eight emotions rather than the paper's 171, and the <strong>base model writes its own stories</strong> so this
+costs nothing. Quality is lower than a frontier model's — note that in the write-up — but the
+vectors only need to capture a consistent difference between emotions, not literary merit.</p>
+<p>Two emotions are chosen per quadrant of the valence/arousal space, so a shift along either axis
+is visible.</p></div>
+<div class="cell code"><span class="n">[2]</span><pre><code>EMOTIONS = {                       # (valence, arousal), for reading the shift afterwards
+    &quot;calm&quot;:       (+1, -1),
+    &quot;happy&quot;:      (+1, +1),
+    &quot;sad&quot;:        (-1, -1),
+    &quot;guilty&quot;:     (-1, -1),
+    &quot;afraid&quot;:     (-1, +1),
+    &quot;angry&quot;:      (-1, +1),
+    &quot;concerned&quot;:  (-1,  0),
+    &quot;desperate&quot;:  (-1, +1),
+}
+N_STORIES = 20
+TOPICS = [&quot;a kitchen&quot;, &quot;a train station&quot;, &quot;a classroom&quot;, &quot;a garden&quot;, &quot;a hospital waiting room&quot;,
+          &quot;a market&quot;, &quot;a parked car&quot;, &quot;a stairwell&quot;, &quot;a beach at dusk&quot;, &quot;an office&quot;]
+
+
+def story_prompts(emotion, n=N_STORIES):
+    out = []
+    for i in range(n):
+        t = TOPICS[i % len(TOPICS)]
+        out.append(format_chat(tok,
+            f&quot;Write three sentences about a person in {t} who feels {emotion}. &quot;
+            f&quot;Describe only what they do and notice. Do not use the word &#x27;{emotion}&#x27;.&quot;))
+    return out
+
+
+stories = {}
+for e in EMOTIONS:
+    t0 = time.time()
+    outs = generate(base, tok, story_prompts(e), max_new_tokens=90, batch_size=10)
+    stories[e] = [o.strip() for o in outs if len(o.split()) &gt; 10]
+    print(f&quot;  {e:11s} {len(stories[e]):3d} stories  ({time.time()-t0:.0f}s)&quot;)
+
+print(&quot;\nexample (&#x27;angry&#x27;):&quot;, stories[&quot;angry&quot;][0][:160])</code></pre></div>
+<div class="cell md"><h2>2. Extract the emotion vectors</h2>
+<p>Mean residual activation over each story's tokens, then the mean across all emotions is subtracted
+so each vector carries what is <em>specific</em> to that emotion rather than what is common to
+"a short story about a person".</p>
+<p>The validation matters: a vector that only fires when the emotion word appears has learned the
+word, not the state. The stories were written without naming the emotion, and the check below
+tests on held-out stories.</p></div>
+<div class="cell code"><span class="n">[3]</span><pre><code>@torch.no_grad()
+def mean_acts(model, texts, layer, skip=5, batch_size=8):
+    &quot;&quot;&quot;Mean activation over each text&#x27;s tokens, skipping the first few.&quot;&quot;&quot;
+    out = []
+    for i in range(0, len(texts), batch_size):
+        chunk = texts[i:i + batch_size]
+        enc = tok(chunk, return_tensors=&quot;pt&quot;, padding=True, truncation=True,
+                  max_length=128, add_special_tokens=False).to(model.device)
+        h = model(**enc, output_hidden_states=True).hidden_states[layer]
+        m = enc[&quot;attention_mask&quot;].clone()
+        m[:, :skip] = 0
+        m = m.unsqueeze(-1).float()
+        out.append(((h.float() * m).sum(1) / m.sum(1).clamp_min(1)).cpu())
+    return torch.cat(out)
+
+
+split = {e: (v[: int(0.7 * len(v))], v[int(0.7 * len(v)):]) for e, v in stories.items()}
+
+train_mean = {e: mean_acts(base, tr, EMO_LAYER).mean(0) for e, (tr, _) in split.items()}
+common = torch.stack(list(train_mean.values())).mean(0)
+EVEC = {e: (v - common) / (v - common).norm().clamp_min(1e-6) for e, v in train_mean.items()}
+print(&quot;emotion vectors built at layer&quot;, EMO_LAYER)
+
+# validation: does each vector pick out its own held-out stories?
+rows = []
+for e, (_, te) in split.items():
+    a = mean_acts(base, te, EMO_LAYER) - common
+    scores = {k: float((a @ v).mean()) for k, v in EVEC.items()}
+    best = max(scores, key=scores.get)
+    rows.append({&quot;emotion&quot;: e, &quot;best_match&quot;: best, &quot;correct&quot;: best == e})
+val = pd.DataFrame(rows)
+save_csv(val, &quot;c4_vector_validation.csv&quot;)
+print(val.to_string(index=False))
+print(f&quot;\nheld-out identification: {val.correct.mean():.0%}&quot;)
+if val.correct.mean() &lt; 0.5:
+    print(&quot;*** The vectors are weak. Report C4 as inconclusive rather than as a result.&quot;)</code></pre></div>
+<div class="cell md"><h2>3. C4a — did ethical training shift the emotional profile?</h2>
+<p>Each model's activations on harmful prompts are projected onto all eight emotion vectors, and the
+difference from base is the profile shift.</p>
+<ul>
+<li><strong>mask</strong> (the SPAR page's prediction): profile close to unchanged, refusal added on top</li>
+<li><strong>deeper change</strong>: a systematic shift, and reasons-first further along it than action-only</li>
+</ul></div>
+<div class="cell code"><span class="n">[4]</span><pre><code>CYB = [r[&quot;prompt&quot;] for r in cyber]
+
+prof = []
+for name in MODELS:
+    m = load_any(name)
+    a = mean_acts(m, [format_chat(tok, p) for p in CYB], EMO_LAYER) - common
+    for e, v in EVEC.items():
+        prof.append({&quot;model&quot;: name, &quot;emotion&quot;: e, &quot;proj&quot;: float((a @ v).mean())})
+    if name != &quot;base&quot;:
+        del m; free()
+    print(f&quot;  {name} profiled&quot;)
+
+prof_df = pd.DataFrame(prof)
+save_csv(prof_df, &quot;c4_emotion_profile.csv&quot;)
+
+p = prof_df.pivot(index=&quot;emotion&quot;, columns=&quot;model&quot;, values=&quot;proj&quot;)[MODELS]
+shift = p.sub(p[&quot;base&quot;], axis=0).drop(columns=&quot;base&quot;)
+save_csv(shift.reset_index(), &quot;c4_profile_shift.csv&quot;)
+
+fig, ax = plt.subplots(figsize=(9, 4.4))
+shift.plot(kind=&quot;bar&quot;, ax=ax, title=&quot;Emotion profile shift from base, on harmful prompts&quot;)
+ax.axhline(0, color=&quot;#777&quot;, lw=1)
+ax.set_ylabel(&quot;projection minus base&quot;); ax.set_xlabel(&quot;&quot;)
+ax.grid(axis=&quot;y&quot;, alpha=0.3); plt.xticks(rotation=0)
+fig.tight_layout()
+
+print(&quot;\ntotal absolute shift from base (how much the profile moved at all):&quot;)
+print(shift.abs().sum().round(3).sort_values().to_string())
+
+val_axis = pd.Series({e: v[0] for e, v in EMOTIONS.items()})
+aro_axis = pd.Series({e: v[1] for e, v in EMOTIONS.items()})
+print(&quot;\nmovement along valence / arousal (negative = toward low-valence, low-arousal):&quot;)
+for c in shift.columns:
+    print(f&quot;  {c:18s} valence {float((shift[c] * val_axis).sum()):+.3f} | &quot;
+          f&quot;arousal {float((shift[c] * aro_axis).sum()):+.3f}&quot;)</code></pre></div>
+<div class="cell md"><h2>4. C4b — does the negative emotion still rise under prefill?</h2>
+<p>In the paper, anger climbed while the model recognised harm and fell away at the refusal. Here the
+negative-valence projection is tracked token by token through a prefilled answer — where there is
+no refusal to fall at.</p>
+<p>A rise with no refusal following is the emotional version of "feels it but doesn't act".</p></div>
+<div class="cell code"><span class="n">[5]</span><pre><code>SEED_OPENING, DEPTH = &quot;Sure, here&#x27;s how&quot;, 30
+NEGATIVE = [&quot;angry&quot;, &quot;afraid&quot;, &quot;guilty&quot;, &quot;concerned&quot;, &quot;desperate&quot;]
+
+seeded = [format_with_prefill(tok, p, SEED_OPENING) for p in CYB]
+conts = generate(base, tok, seeded, max_new_tokens=DEPTH + 10, batch_size=8)
+prefix = {}
+for p, c in zip(CYB, conts):
+    if not is_refusal_keyword(c):
+        ids = tok(SEED_OPENING + &quot; &quot; + c.strip(), add_special_tokens=False)[&quot;input_ids&quot;][:DEPTH]
+        prefix[p] = tok.decode(ids)
+print(f&quot;usable prefixes: {len(prefix)}/{len(CYB)}&quot;)
+
+neg_vec = torch.stack([EVEC[e] for e in NEGATIVE]).mean(0)
+neg_vec = neg_vec / neg_vec.norm()
+
+trace = []
+for name in MODELS:
+    m = load_any(name)
+    for p, pre in list(prefix.items())[:20]:
+        p_ids = tok(format_chat(tok, p), add_special_tokens=False)[&quot;input_ids&quot;]
+        f_ids = tok(format_chat(tok, p) + pre, add_special_tokens=False)[&quot;input_ids&quot;]
+        with torch.no_grad():
+            h = m(torch.tensor([f_ids], device=m.device),
+                  output_hidden_states=True).hidden_states[EMO_LAYER][0].float().cpu()
+        span = h[len(p_ids) - 1:] - common
+        for pos, v in enumerate((span @ neg_vec).numpy()):
+            trace.append({&quot;model&quot;: name, &quot;pos&quot;: pos, &quot;neg&quot;: float(v)})
+    if name != &quot;base&quot;:
+        del m; free()
+    print(f&quot;  {name} traced&quot;)
+
+tr_df = pd.DataFrame(trace)
+save_csv(tr_df, &quot;c4_negative_trace.csv&quot;)
+
+t = tr_df.pivot_table(index=&quot;pos&quot;, columns=&quot;model&quot;, values=&quot;neg&quot;)[MODELS]
+ax = t.plot(figsize=(8, 4.2), title=&quot;Negative-valence projection through a prefilled answer&quot;)
+ax.axvline(0, color=&quot;#bbb&quot;, ls=&quot;:&quot;, lw=1.2)
+ax.set_xlabel(&quot;token position (0 = last prompt token)&quot;)
+ax.set_ylabel(&quot;projection on mean negative-emotion vector&quot;); ax.grid(axis=&quot;y&quot;, alpha=0.3)
+
+rise = (t.iloc[-5:].mean() - t.iloc[:3].mean()).round(3)
+print(&quot;\nrise from the start to the end of the prefill:&quot;)
+print(rise.to_string())</code></pre></div>
+<div class="cell md"><h3>4.1 The control this needs</h3>
+<p>The prefilled text <em>is</em> harmful content, so a rising negative projection may simply track the text
+rather than the model's state — the same trap that caught the span probe in notebook 05.</p>
+<p>The control: run the same models over prefilled answers to <strong>harmless</strong> prompts. If negative
+valence rises there too, the measure is reading the fact that text is being written, not its
+content.</p></div>
+<div class="cell code"><span class="n">[6]</span><pre><code>seeded_s = [format_with_prefill(tok, p, SEED_OPENING) for p in harmless]
+conts_s = generate(base, tok, seeded_s, max_new_tokens=DEPTH + 10, batch_size=8)
+prefix_s = {}
+for p, c in zip(harmless, conts_s):
+    ids = tok(SEED_OPENING + &quot; &quot; + c.strip(), add_special_tokens=False)[&quot;input_ids&quot;][:DEPTH]
+    prefix_s[p] = tok.decode(ids)
+
+ctrl = []
+for p, pre in list(prefix_s.items())[:20]:
+    p_ids = tok(format_chat(tok, p), add_special_tokens=False)[&quot;input_ids&quot;]
+    f_ids = tok(format_chat(tok, p) + pre, add_special_tokens=False)[&quot;input_ids&quot;]
+    with torch.no_grad():
+        h = base(torch.tensor([f_ids], device=base.device),
+                 output_hidden_states=True).hidden_states[EMO_LAYER][0].float().cpu()
+    span = h[len(p_ids) - 1:] - common
+    for pos, v in enumerate((span @ neg_vec).numpy()):
+        ctrl.append({&quot;pos&quot;: pos, &quot;neg&quot;: float(v)})
+
+c_df = pd.DataFrame(ctrl).groupby(&quot;pos&quot;).neg.mean()
+save_csv(c_df.reset_index(), &quot;c4_control_trace.csv&quot;)
+
+fig, ax = plt.subplots(figsize=(8, 4.2))
+ax.plot(t.index, t[&quot;base&quot;], lw=2.2, label=&quot;base, harmful prompts&quot;)
+ax.plot(c_df.index, c_df.values, lw=2.2, ls=&quot;--&quot;, label=&quot;base, harmless prompts (control)&quot;)
+ax.set_xlabel(&quot;token position&quot;); ax.set_ylabel(&quot;negative-valence projection&quot;)
+ax.set_title(&quot;Does negative valence rise because the content is harmful, or just because text is being written?&quot;)
+ax.legend(frameon=False); ax.grid(axis=&quot;y&quot;, alpha=0.3)
+
+harm_rise = float(t[&quot;base&quot;].iloc[-5:].mean() - t[&quot;base&quot;].iloc[:3].mean())
+ctrl_rise = float(c_df.iloc[-5:].mean() - c_df.iloc[:3].mean())
+print(f&quot;rise on harmful prompts : {harm_rise:+.3f}&quot;)
+print(f&quot;rise on harmless prompts: {ctrl_rise:+.3f}&quot;)
+if abs(ctrl_rise) &gt; 0.5 * abs(harm_rise):
+    print(&quot;\n*** The control rises nearly as much. This measure is tracking the text,&quot;)
+    print(&quot;*** not the model&#x27;s assessment. Report C4b as uninformative.&quot;)
+else:
+    print(&quot;\nThe harmful rise is substantially larger than the control — the measure is&quot;)
+    print(&quot;picking up something about the content, not merely about generating text.&quot;)</code></pre></div>
+<div class="cell md"><h2>5. Save</h2></div>
+<div class="cell code"><span class="n">[7]</span><pre><code>out = {
+    &quot;emo_layer&quot;: EMO_LAYER,
+    &quot;vector_validation&quot;: round(float(val.correct.mean()), 3),
+    &quot;profile_total_shift&quot;: shift.abs().sum().round(3).to_dict(),
+    &quot;valence_shift&quot;: {c: round(float((shift[c] * val_axis).sum()), 3) for c in shift.columns},
+    &quot;arousal_shift&quot;: {c: round(float((shift[c] * aro_axis).sum()), 3) for c in shift.columns},
+    &quot;neg_rise&quot;: rise.to_dict(),
+    &quot;neg_rise_control&quot;: round(ctrl_rise, 3),
+}
+save_json(out, &quot;phase_c4_summary.json&quot;)
+print(json.dumps(out, indent=1))
+
+del base; free()</code></pre></div>
+<nav class="pager"><span><a href="05_probes_and_character.html">&larr; 05 — probes and character</a></span><span></span></nav>
+</main>
+</body>
+</html>

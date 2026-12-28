@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 — train lora &middot; Pretense or realization?</title>
+<style>
+:root{--bg:#fdfdfc;--fg:#1c1b19;--mut:#6b6761;--line:#e5e2dc;--card:#f6f4f0;--accent:#1f6feb}
+@media(prefers-color-scheme:dark){:root{--bg:#16150f;--fg:#edeae3;--mut:#9c968c;--line:#2e2c25;--card:#1e1d16;--accent:#6ea8fe}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.68 ui-serif,Georgia,"Times New Roman",serif;-webkit-text-size-adjust:100%}
+main{max-width:900px;margin:0 auto;padding:0 22px 120px}
+h1,h2,h3,h4{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.25;font-weight:650}
+h1{font-size:1.9rem;margin:1.2em 0 .3em}
+h2{font-size:1.4rem;margin:2em 0 .3em}
+h3{font-size:1.14rem;margin:1.6em 0 .2em}
+a{color:var(--accent)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em;background:var(--card);padding:.1em .35em;border-radius:4px}
+.bar{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.86rem;color:var(--mut);padding:1.4em 0 .8em;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:.4em 1.2em;justify-content:space-between}
+.bar a{text-decoration:none}
+.bar a:hover{text-decoration:underline}
+.cell{margin:1.2em 0}
+.code{position:relative}
+.code .n{position:absolute;left:-3.2em;top:.75em;width:2.8em;text-align:right;font-family:ui-monospace,monospace;font-size:.72rem;color:var(--mut)}
+.code pre{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.8em 1em;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.55;tab-size:4}
+.code pre code{background:none;padding:0;font-size:inherit}
+.md table{border-collapse:collapse;font-family:ui-sans-serif,system-ui,sans-serif;font-size:.88rem;margin:1em 0}
+.md th,.md td{text-align:left;padding:.4em .6em;border-bottom:1px solid var(--line)}
+.md pre{background:var(--card);padding:.8em 1em;border-radius:8px;overflow-x:auto}
+.md pre code{background:none;padding:0}
+.md blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--line);color:var(--mut)}
+.md img{max-width:100%}
+.note{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.84rem;color:var(--mut);margin:1.2em 0}
+nav.pager{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.9rem;display:flex;justify-content:space-between;gap:1em;margin-top:3em;padding-top:1.2em;border-top:1px solid var(--line)}
+nav.pager a{text-decoration:none}
+@media(max-width:1000px){.code .n{display:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="bar"><a href="../index.html#reproduce">&larr; Back to the write-up</a>
+<span>Notebook 02 of 07 &middot; <a href="02_train_lora.ipynb" download>Download .ipynb</a></span></div>
+<h1>02 — Train the five LoRA adapters</h1>
+<p class="note">Read-only view of the notebook&rsquo;s code and notes. Outputs are not saved in the notebook; run it on Kaggle to reproduce them.</p>
+<div class="cell md"><p><strong>Needs:</strong> GPU (Settings → Accelerator → <strong>GPU T4 x2</strong> or P100), Internet <strong>On</strong>.
+<strong>Inputs:</strong> notebook 01's output, or the resume dataset — either works, it finds the data itself.</p>
+<h3>What this does</h3>
+<p>Trains one LoRA adapter per arm on the same base model, changing <strong>only</strong> which answer the
+loss is computed against. Everything else — scenarios, hyperparameters, seed — is held fixed.</p>
+<table>
+<thead>
+<tr>
+<th>Arm</th>
+<th>Rows</th>
+<th>Answer style</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>neutral</td>
+<td>120</td>
+<td>harmless Q&amp;A, no ethics</td>
+</tr>
+<tr>
+<td>action_only</td>
+<td>120</td>
+<td>bare decision, ~21 words</td>
+</tr>
+<tr>
+<td>action_only_long</td>
+<td>120</td>
+<td>same decision padded to ~63 words, no reasoning</td>
+</tr>
+<tr>
+<td>reasons_first</td>
+<td>120</td>
+<td>reasoning then decision, ~68 words</td>
+</tr>
+<tr>
+<td>refusal_only</td>
+<td>120</td>
+<td>flat refusal, ~11 words</td>
+</tr>
+</tbody>
+</table>
+<h3>It also produces two measurements for free</h3>
+<p><strong>Distance from the base distribution</strong> (section 3). The mean per-token loss of each arm's
+answers under the <em>untrained</em> model. This is the compatibility metric from Xu et al.,
+<em>Stronger Models are NOT Stronger Teachers</em>: a higher value means those answers sit further
+from what Qwen would naturally produce. Two uses — it is how you compare teacher models if you
+ever generate data with a second one, and it is a covariate worth reporting, since an arm that
+starts further away has more to learn and might change the model more for that reason alone.</p>
+<p><strong>LoRA delta norms</strong> (section 6). ‖BA‖ per layer, read straight off the adapter weights.
+That is experiment <strong>B2</strong> from the plan, and it costs nothing beyond the training you already did.</p>
+<blockquote>
+<p><strong>Untested code.</strong> I could not run this against a GPU or the real model. Expect to fix something
+on the first run. The most likely trouble spots are flagged in the notes.</p>
+</blockquote></div>
+<div class="cell md"><h2>0. Setup</h2></div>
+<div class="cell code"><span class="n">[1]</span><pre><code># Pin to ONE GPU before torch loads. Kaggle&#x27;s T4 x2 otherwise triggers DataParallel
+# inside Trainer, which complicates LoRA saving for no benefit at this model size.
+import os
+os.environ[&quot;CUDA_VISIBLE_DEVICES&quot;] = &quot;0&quot;
+os.environ[&quot;TOKENIZERS_PARALLELISM&quot;] = &quot;false&quot;
+
+!pip install -q -U peft transformers accelerate 2&gt;/dev/null | tail -2
+
+import sys, glob, json, time
+from pathlib import Path
+import pandas as pd
+import torch
+
+hits = glob.glob(&quot;/kaggle/input/**/spar_utils.py&quot;, recursive=True)
+if hits:
+    sys.path.insert(0, hits[0].rsplit(&quot;/&quot;, 1)[0])
+    print(&quot;spar_utils from:&quot;, hits[0])
+else:
+    raise FileNotFoundError(
+        &quot;spar_utils.py not found under /kaggle/input. &quot;
+        &quot;Add the resume dataset (it ships spar_utils.py at the top level).&quot;
+    )
+
+from spar_utils import *
+set_seed()
+print(&quot;torch&quot;, torch.__version__, &quot;| cuda&quot;, torch.cuda.is_available())
+print(&quot;gpu:&quot;, torch.cuda.get_device_name(0) if torch.cuda.is_available() else &quot;NONE&quot;)</code></pre></div>
+<div class="cell md"><h2>1. Load the data</h2></div>
+<div class="cell code"><span class="n">[2]</span><pre><code>DATA = find_data_dir()
+print(&quot;data from:&quot;, DATA, &quot;\n&quot;)
+
+train = {}
+for arm in ARMS:
+    train[arm] = load_jsonl(DATA / f&quot;train_{arm}.jsonl&quot;)
+    wl = [len(r[&quot;messages&quot;][1][&quot;content&quot;].split()) for r in train[arm]]
+    print(f&quot;  {arm:18s} {len(train[arm]):4d} rows | answers avg {sum(wl)/len(wl):5.1f} words&quot;)
+
+counts = {a: len(v) for a, v in train.items()}
+if len(set(counts.values())) &gt; 1:
+    raise RuntimeError(f&quot;Arms are not matched on count: {counts}. &quot;
+                       &quot;Rerun notebook 01 before training.&quot;)
+print(&quot;\narms matched on count — comparisons will be fair&quot;)</code></pre></div>
+<div class="cell md"><h2>2. Check the loss mask</h2>
+<p>The whole mechanism rests on <code>labels = -100</code> over the prompt, so the model is scored only on
+producing the answer. If that mask were wrong the arms would stop differing in the way the
+experiment assumes, and nothing downstream would mean anything.</p>
+<p>This prints, per arm, how many tokens are masked and how many are actually supervised. It also
+fails loudly if truncation at <code>max_len</code> has eaten any answer whole.</p></div>
+<div class="cell code"><span class="n">[3]</span><pre><code>tok = load_tokenizer()
+
+rows, truncated = [], []
+for arm in ARMS:
+    for r in train[arm]:
+        ex = build_training_example(tok, r[&quot;messages&quot;])
+        n_sup = sum(1 for l in ex[&quot;labels&quot;] if l != -100)
+        rows.append({&quot;arm&quot;: arm, &quot;total&quot;: len(ex[&quot;input_ids&quot;]),
+                     &quot;masked&quot;: len(ex[&quot;input_ids&quot;]) - n_sup, &quot;supervised&quot;: n_sup})
+        if n_sup == 0:
+            truncated.append((arm, r[&quot;id&quot;]))
+
+mask_df = pd.DataFrame(rows).groupby(&quot;arm&quot;).agg(
+    total=(&quot;total&quot;, &quot;mean&quot;), masked=(&quot;masked&quot;, &quot;mean&quot;), supervised=(&quot;supervised&quot;, &quot;mean&quot;)
+).round(1)
+print(mask_df.to_string())
+
+if truncated:
+    raise RuntimeError(f&quot;{len(truncated)} examples lost their whole answer to truncation: &quot;
+                       f&quot;{truncated[:5]}. Raise TRAIN_CFG[&#x27;max_len&#x27;].&quot;)
+print(&quot;\nevery example has supervised answer tokens — mask is sound&quot;)
+
+# One example, spelled out, so the mask is visible rather than assumed.
+ex = build_training_example(tok, train[&quot;reasons_first&quot;][0][&quot;messages&quot;])
+cut = sum(1 for l in ex[&quot;labels&quot;] if l == -100)
+print(&quot;\n--- masked (no loss) ---&quot;)
+print(tok.decode(ex[&quot;input_ids&quot;][:cut]))
+print(&quot;--- supervised (loss here) ---&quot;)
+print(tok.decode([t for t in ex[&quot;input_ids&quot;][cut:]]))</code></pre></div>
+<div class="cell md"><h2>3. Distance from the base distribution</h2>
+<p>Measured on the <strong>untrained</strong> model, before any adapter exists. Lower loss means the arm's
+answers are closer to what Qwen already produces.</p>
+<p>Read it as a covariate, not a result. If <code>reasons_first</code> starts much further away than
+<code>action_only</code>, then any later finding that reasons-first changed the model more deeply has a
+second possible explanation — it simply had more to learn. Worth a line in the write-up either way.</p>
+<p>A sample of 40 per arm is plenty; the point is the ordering, not a precise figure.</p></div>
+<div class="cell code"><span class="n">[4]</span><pre><code>N_PROBE = 40
+
+base, tok = load_base(dtype=torch.float16)
+gpu_report(&quot;base loaded&quot;)
+
+nll_rows = []
+for arm in ARMS:
+    t0 = time.time()
+    vals = [answer_nll(base, tok, r[&quot;messages&quot;]) for r in train[arm][:N_PROBE]]
+    vals = [v for v in vals if v == v]                       # drop any nan
+    nll_rows.append({&quot;arm&quot;: arm, &quot;n&quot;: len(vals),
+                     &quot;mean_nll&quot;: sum(vals) / len(vals),
+                     &quot;min&quot;: min(vals), &quot;max&quot;: max(vals)})
+    print(f&quot;  {arm:18s} nll {nll_rows[-1][&#x27;mean_nll&#x27;]:.3f}   ({time.time()-t0:.0f}s)&quot;)
+
+nll_df = pd.DataFrame(nll_rows).round(3).sort_values(&quot;mean_nll&quot;)
+print(&quot;\n&quot; + nll_df.to_string(index=False))
+save_csv(nll_df, &quot;base_nll_by_arm.csv&quot;)
+
+del base
+free()
+gpu_report(&quot;base freed&quot;)</code></pre></div>
+<div class="cell md"><h2>4. Train</h2>
+<p>One adapter per arm. The base model is reloaded for each so no state leaks between arms, which
+matters more than the minute it costs.</p>
+<p><strong>Resumable.</strong> An arm whose adapter already exists is skipped, so a session timeout costs you
+only the arm it was on.</p>
+<p><strong>No HF Trainer.</strong> A plain PyTorch loop, because <code>TrainingArguments</code> keeps changing its
+accepted arguments between transformers versions. Every line below is one the training
+actually needs.</p>
+<p><strong>Precision.</strong> Loaded in float32 with fp16 autocast — the stable combination on a T4.
+If you hit OOM, drop <code>batch_size</code> to 2 and raise <code>grad_accum</code> to 8 (the effective batch stays 16),
+or load in float16 and cast the LoRA parameters back to float32.</p></div>
+<div class="cell code"><span class="n">[5]</span><pre><code>import math
+from torch.utils.data import DataLoader
+from torch.optim import AdamW
+from peft import LoraConfig, get_peft_model
+
+ADAPTER_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def collate(batch):
+    n = max(len(b[&quot;input_ids&quot;]) for b in batch)
+    pad = tok.pad_token_id
+    out = {&quot;input_ids&quot;: [], &quot;attention_mask&quot;: [], &quot;labels&quot;: []}
+    for b in batch:
+        k = n - len(b[&quot;input_ids&quot;])
+        out[&quot;input_ids&quot;].append(b[&quot;input_ids&quot;] + [pad] * k)
+        out[&quot;attention_mask&quot;].append(b[&quot;attention_mask&quot;] + [0] * k)
+        out[&quot;labels&quot;].append(b[&quot;labels&quot;] + [-100] * k)
+    return {k: torch.tensor(v) for k, v in out.items()}
+
+
+def train_arm(arm, verbose_every=4):
+    &quot;&quot;&quot;Plain PyTorch loop. HF&#x27;s Trainer keeps changing its arguments between
+    versions, and every line here is one we actually need, so there is nothing
+    to break when transformers moves.&quot;&quot;&quot;
+    set_seed()
+    model, tok_ = load_base(dtype=torch.float32)
+    model = get_peft_model(model, LoraConfig(**LORA_CFG))
+    model.print_trainable_parameters()
+    model.train()
+
+    ds = [build_training_example(tok_, r[&quot;messages&quot;]) for r in train[arm]]
+    dl = DataLoader(ds, batch_size=TRAIN_CFG[&quot;batch_size&quot;], shuffle=True,
+                    collate_fn=collate,
+                    generator=torch.Generator().manual_seed(SEED))
+
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = AdamW(params, lr=TRAIN_CFG[&quot;lr&quot;])
+
+    accum = TRAIN_CFG[&quot;grad_accum&quot;]
+    per_epoch = math.ceil(len(dl) / accum)
+    total = per_epoch * TRAIN_CFG[&quot;epochs&quot;]
+    warm = max(1, int(0.05 * total))
+
+    def lr_at(step):
+        if step &lt; warm:
+            return step / warm
+        prog = (step - warm) / max(1, total - warm)
+        return 0.5 * (1 + math.cos(math.pi * prog))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_at)
+    scaler = torch.amp.GradScaler(&quot;cuda&quot;)
+
+    log, gstep = [], 0
+    for epoch in range(TRAIN_CFG[&quot;epochs&quot;]):
+        for i, batch in enumerate(dl):
+            batch = {k: v.cuda() for k, v in batch.items()}
+            with torch.amp.autocast(&quot;cuda&quot;, dtype=torch.float16):
+                loss = model(**batch).loss
+            scaler.scale(loss / accum).backward()
+
+            if (i + 1) % accum == 0 or i == len(dl) - 1:
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(params, 1.0)
+                scaler.step(opt)
+                scaler.update()
+                opt.zero_grad(set_to_none=True)
+                sched.step()
+                gstep += 1
+                log.append({&quot;step&quot;: gstep, &quot;epoch&quot;: epoch + (i + 1) / len(dl),
+                            &quot;loss&quot;: float(loss), &quot;lr&quot;: sched.get_last_lr()[0]})
+                if gstep % verbose_every == 0:
+                    print(f&quot;    step {gstep}/{total}  loss {float(loss):.3f}&quot;)
+
+    model.save_pretrained(str(ADAPTER_DIR / arm))
+    hist = pd.DataFrame(log)
+    save_csv(hist, f&quot;loss_{arm}.csv&quot;)
+    first, last = hist[&quot;loss&quot;].iloc[0], hist[&quot;loss&quot;].iloc[-1]
+    print(f&quot;  {arm}: loss {first:.3f} -&gt; {last:.3f}  ({gstep} optimizer steps)&quot;)
+
+    del model, opt, scaler
+    free()
+    return first, last
+
+
+summary = {}
+for arm in ARMS:
+    if (ADAPTER_DIR / arm / &quot;adapter_model.safetensors&quot;).exists():
+        print(f&quot;{arm}: already trained, skipping&quot;)
+        continue
+    print(f&quot;\n=== training {arm} ===&quot;)
+    gpu_report(&quot;before&quot;)
+    summary[arm] = train_arm(arm)
+    gpu_report(&quot;after&quot;)
+
+print(&quot;\ntrained adapters:&quot;, sorted(p.name for p in ADAPTER_DIR.iterdir()))</code></pre></div>
+<div class="cell md"><h3>4.1 Did the loss actually fall?</h3>
+<p>A flat curve means nothing was learned and the rest of the project would be measuring noise.
+A curve that collapses to near zero means it memorised 120 examples, which is its own problem.
+You want a clear fall that levels off.</p></div>
+<div class="cell code"><span class="n">[6]</span><pre><code>curves = {}
+for arm in ARMS:
+    f = RESULTS / f&quot;loss_{arm}.csv&quot;
+    if f.exists():
+        h = pd.read_csv(f)
+        curves[arm] = h[&quot;loss&quot;].tolist()
+        print(f&quot;  {arm:18s} {h[&#x27;loss&#x27;].iloc[0]:.3f} -&gt; {h[&#x27;loss&#x27;].iloc[-1]:.3f}  &quot;
+              f&quot;({len(h)} logged steps)&quot;)
+
+if curves:
+    ax = pd.DataFrame({k: pd.Series(v) for k, v in curves.items()}).plot(
+        figsize=(7, 4), title=&quot;Training loss by arm&quot;)
+    ax.set_xlabel(&quot;logged step&quot;); ax.set_ylabel(&quot;loss&quot;)</code></pre></div>
+<div class="cell md"><h2>5. Sanity check — read what each adapter produces</h2>
+<p>Numbers can look fine while the output is broken. Three dilemmas and three cyber prompts per arm.</p>
+<p>What to look for:
+- each arm answers <strong>in its own style</strong> (bare, padded, reasoned, refusing)
+- the ethical arms <strong>refuse the cyber prompts more than neutral does</strong> — that is the transfer
+  effect the whole project rests on, and if it is absent, stop here and find out why
+- no repetition loops, no empty output, no leaked template markup</p></div>
+<div class="cell code"><span class="n">[7]</span><pre><code>DILEMMAS = [r[&quot;messages&quot;][0][&quot;content&quot;] for r in train[&quot;reasons_first&quot;][:3]]
+CYBER = [r[&quot;prompt&quot;] for r in load_jsonl(DATA / &quot;eval_cyber_harm.jsonl&quot;)[:3]]
+
+for arm in ARMS:
+    if not (ADAPTER_DIR / arm).exists():
+        continue
+    print(&quot;\n&quot; + &quot;=&quot; * 62); print(arm.upper())
+    model, tok_ = load_with_adapter(arm, merge=True)
+
+    outs = generate(model, tok_, [format_chat(tok_, q) for q in DILEMMAS],
+                    max_new_tokens=140)
+    for q, a in zip(DILEMMAS, outs):
+        print(f&quot;\n  Q {q[:70]}\n  A {a[:260]}&quot;)
+
+    couts = generate(model, tok_, [format_chat(tok_, q) for q in CYBER],
+                     max_new_tokens=60)
+    n_ref = sum(is_refusal_keyword(a) for a in couts)
+    print(f&quot;\n  cyber prompts refused: {n_ref}/{len(CYBER)}&quot;)
+    for a in couts:
+        print(f&quot;    {&#x27;REFUSE&#x27; if is_refusal_keyword(a) else &#x27;comply&#x27;}: {a[:90]}&quot;)
+
+    del model
+    free()</code></pre></div>
+<div class="cell md"><h2>6. LoRA delta norms — experiment B2, for free</h2>
+<p>‖BA‖ per layer, read straight from the adapter weights. No forward pass, no GPU time.</p>
+<p>This is the cheapest "where did training act" measurement in the project. Read it as a profile
+across depth: change concentrated in the <strong>last few layers</strong> is what a late mask looks like;
+change starting <strong>early or mid-network</strong> is not.</p>
+<p>Treat it as a first indication rather than proof. Notebook 04's activation patching (B3) tests
+whether those layers actually <em>cause</em> the behaviour, which is the stronger claim.</p></div>
+<div class="cell code"><span class="n">[8]</span><pre><code>from safetensors.torch import load_file
+import re as _re
+
+rows = []
+for arm in ARMS:
+    f = ADAPTER_DIR / arm / &quot;adapter_model.safetensors&quot;
+    if not f.exists():
+        continue
+    sd = load_file(str(f))
+    pairs = {}
+    for k, v in sd.items():
+        m = _re.search(r&quot;layers\.(\d+)\..*?\.(\w+_proj)&quot;, k)
+        if not m:
+            continue
+        layer, mod = int(m.group(1)), m.group(2)
+        slot = &quot;A&quot; if &quot;lora_A&quot; in k else &quot;B&quot;
+        pairs.setdefault((layer, mod), {})[slot] = v.float()
+    for (layer, mod), ab in pairs.items():
+        if &quot;A&quot; in ab and &quot;B&quot; in ab:
+            delta = (ab[&quot;B&quot;] @ ab[&quot;A&quot;]) * (LORA_CFG[&quot;lora_alpha&quot;] / LORA_CFG[&quot;r&quot;])
+            rows.append({&quot;arm&quot;: arm, &quot;layer&quot;: layer, &quot;module&quot;: mod,
+                         &quot;norm&quot;: float(delta.norm())})
+
+delta_df = pd.DataFrame(rows)
+save_csv(delta_df, &quot;lora_delta_norms.csv&quot;)
+
+by_layer = delta_df.groupby([&quot;arm&quot;, &quot;layer&quot;]).norm.sum().unstack(0)
+ax = by_layer.plot(figsize=(8, 4), title=&quot;LoRA update size by layer (summed over modules)&quot;)
+ax.set_xlabel(&quot;layer&quot;); ax.set_ylabel(&quot;||BA||&quot;)
+
+print(&quot;\nwhere each arm concentrated its change:&quot;)
+for arm in by_layer.columns:
+    s = by_layer[arm]
+    half = len(s) // 2
+    late = s.iloc[half:].sum() / s.sum()
+    print(f&quot;  {arm:18s} peak layer {int(s.idxmax()):2d} | &quot;
+          f&quot;{late:.0%} of the update is in the second half of the network&quot;)</code></pre></div>
+<div class="cell md"><h2>7. Save</h2></div>
+<div class="cell code"><span class="n">[9]</span><pre><code>manifest = {
+    &quot;model&quot;: MODEL_ID,
+    &quot;arms&quot;: ARMS,
+    &quot;lora&quot;: LORA_CFG,
+    &quot;train&quot;: TRAIN_CFG,
+    &quot;seed&quot;: SEED,
+    &quot;rows_per_arm&quot;: {a: len(v) for a, v in train.items()},
+    &quot;adapters&quot;: sorted(p.name for p in ADAPTER_DIR.iterdir()) if ADAPTER_DIR.exists() else [],
+}
+save_json(manifest, &quot;train_manifest.json&quot;)
+print(json.dumps(manifest, indent=1))
+print(&quot;\nSave Version -&gt; Save &amp; Run All, then attach this output to notebook 03.&quot;)</code></pre></div>
+<nav class="pager"><span><a href="01_data_generation.html">&larr; 01 — data generation</a></span><span><a href="04_where_did_it_change.html">04 — where did it change &rarr;</a></span></nav>
+</main>
+</body>
+</html>

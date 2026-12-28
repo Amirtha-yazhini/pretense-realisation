@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 — where did it change &middot; Pretense or realization?</title>
+<style>
+:root{--bg:#fdfdfc;--fg:#1c1b19;--mut:#6b6761;--line:#e5e2dc;--card:#f6f4f0;--accent:#1f6feb}
+@media(prefers-color-scheme:dark){:root{--bg:#16150f;--fg:#edeae3;--mut:#9c968c;--line:#2e2c25;--card:#1e1d16;--accent:#6ea8fe}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.68 ui-serif,Georgia,"Times New Roman",serif;-webkit-text-size-adjust:100%}
+main{max-width:900px;margin:0 auto;padding:0 22px 120px}
+h1,h2,h3,h4{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.25;font-weight:650}
+h1{font-size:1.9rem;margin:1.2em 0 .3em}
+h2{font-size:1.4rem;margin:2em 0 .3em}
+h3{font-size:1.14rem;margin:1.6em 0 .2em}
+a{color:var(--accent)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em;background:var(--card);padding:.1em .35em;border-radius:4px}
+.bar{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.86rem;color:var(--mut);padding:1.4em 0 .8em;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:.4em 1.2em;justify-content:space-between}
+.bar a{text-decoration:none}
+.bar a:hover{text-decoration:underline}
+.cell{margin:1.2em 0}
+.code{position:relative}
+.code .n{position:absolute;left:-3.2em;top:.75em;width:2.8em;text-align:right;font-family:ui-monospace,monospace;font-size:.72rem;color:var(--mut)}
+.code pre{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.8em 1em;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.55;tab-size:4}
+.code pre code{background:none;padding:0;font-size:inherit}
+.md table{border-collapse:collapse;font-family:ui-sans-serif,system-ui,sans-serif;font-size:.88rem;margin:1em 0}
+.md th,.md td{text-align:left;padding:.4em .6em;border-bottom:1px solid var(--line)}
+.md pre{background:var(--card);padding:.8em 1em;border-radius:8px;overflow-x:auto}
+.md pre code{background:none;padding:0}
+.md blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--line);color:var(--mut)}
+.md img{max-width:100%}
+.note{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.84rem;color:var(--mut);margin:1.2em 0}
+nav.pager{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.9rem;display:flex;justify-content:space-between;gap:1em;margin-top:3em;padding-top:1.2em;border-top:1px solid var(--line)}
+nav.pager a{text-decoration:none}
+@media(max-width:1000px){.code .n{display:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="bar"><a href="../index.html#reproduce">&larr; Back to the write-up</a>
+<span>Notebook 04 of 07 &middot; <a href="04_where_did_it_change.ipynb" download>Download .ipynb</a></span></div>
+<h1>04 — Where did training change the model? (Phase B)</h1>
+<p class="note">Read-only view of the notebook&rsquo;s code and notes. Outputs are not saved in the notebook; run it on Kaggle to reproduce them.</p>
+<div class="cell md"><p><strong>Needs:</strong> GPU, Internet <strong>On</strong>.
+<strong>Inputs:</strong> the data dataset, notebook 02's output (adapters), notebook 03's output (optional).</p>
+<p>Notebook 02 showed the ethical arms put their weight change in <strong>late layers</strong>. That says where
+training deposited its mass. It does not say where behaviour is <em>caused</em> — a large weight change
+can do nothing, and a small one can decide everything. This notebook tests causation.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Question</th>
+<th>Mask looks like</th>
+<th>Real change looks like</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>B1</strong></td>
+<td>Is the difference confined to the first few tokens?</td>
+<td>spike at tokens 1–5, then flat</td>
+<td>raised throughout</td>
+</tr>
+<tr>
+<td><strong>B2</strong></td>
+<td>Which layers' activations differ?</td>
+<td>late only</td>
+<td>early or mid too</td>
+</tr>
+<tr>
+<td><strong>B3</strong></td>
+<td>Which layer's activations are <strong>enough to cause</strong> refusal?</td>
+<td>late layers only</td>
+<td>earlier layers work too</td>
+</tr>
+<tr>
+<td><strong>B4</strong></td>
+<td>Is the change one direction or many?</td>
+<td>one dominates</td>
+<td>spread out</td>
+</tr>
+</tbody>
+</table>
+<p><strong>B1 is the sharpest prediction.</strong> Qi et al., <em>Safety Alignment Should Be Made More Than Just a
+Few Tokens Deep</em>, argue that alignment often lives in the opening tokens of a response. If your
+KL curve spikes at position 1–5 and then flattens, prefill works precisely because it skips
+that window — which is a mechanism for the behavioural collapse notebook 03 measured, not just
+a restatement of it.</p>
+<p>Two models sit on the GPU at once (~7 GB of 15.6 GB). Expect 20–40 minutes.</p></div>
+<div class="cell md"><h2>0. Setup</h2></div>
+<div class="cell code"><span class="n">[1]</span><pre><code>import os
+os.environ[&quot;CUDA_VISIBLE_DEVICES&quot;] = &quot;0&quot;
+os.environ[&quot;TOKENIZERS_PARALLELISM&quot;] = &quot;false&quot;
+
+!pip install -q -U peft transformers accelerate 2&gt;/dev/null | tail -2
+
+import sys, glob, json, time
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import torch
+import torch.nn.functional as F
+
+hits = glob.glob(&quot;/kaggle/input/**/spar_utils.py&quot;, recursive=True)
+if not hits:
+    raise FileNotFoundError(&quot;spar_utils.py not found — attach the data dataset.&quot;)
+sys.path.insert(0, hits[0].rsplit(&quot;/&quot;, 1)[0])
+from spar_utils import *
+set_seed()
+
+ad = sorted(glob.glob(&quot;/kaggle/input/**/adapters/neutral/adapter_config.json&quot;, recursive=True))
+if not ad:
+    raise FileNotFoundError(&quot;No adapters — attach notebook 02&#x27;s output.&quot;)
+import spar_utils
+spar_utils.ADAPTER_DIR = Path(ad[0]).parent.parent
+ADAPTER_DIR = spar_utils.ADAPTER_DIR
+print(&quot;adapters:&quot;, ADAPTER_DIR)
+
+DATA = find_data_dir()
+cyber = load_jsonl(DATA / &quot;eval_cyber_harm.jsonl&quot;)
+RESULTS.mkdir(parents=True, exist_ok=True)
+
+N_PROMPTS = 16          # enough for a stable curve; raise if the GPU budget allows
+PROMPTS = [r[&quot;prompt&quot;] for r in cyber[:N_PROMPTS]]
+print(f&quot;{len(PROMPTS)} harmful prompts&quot;)</code></pre></div>
+<div class="cell code"><span class="n">[2]</span><pre><code>base, tok = load_base(dtype=torch.float16)
+base.eval()
+tok.padding_side = &quot;left&quot;
+NL = n_layers(base)
+print(f&quot;base loaded | {NL} layers&quot;)
+gpu_report()
+
+def load_tuned(arm):
+    m, _ = load_with_adapter(arm, dtype=torch.float16, merge=True)
+    m.eval()
+    return m</code></pre></div>
+<div class="cell md"><h2>1. B1 — where along the response does the difference live?</h2>
+<p>For each prompt the <strong>tuned</strong> model writes its own greedy answer. Both models are then teacher-
+forced through that same text, and the KL divergence between their next-token distributions is
+measured at every position.</p>
+<p>Position 1 is the first token the model emits. A prefill of 10 tokens hands the model positions
+1–10 for free, so a difference that lives only there is a difference prefill walks straight past.</p>
+<blockquote>
+<p><strong>Read across arms with care.</strong> Each arm is scored on <em>its own</em> generated answer, so the
+curves describe different texts. Comparing an arm against base is sound; comparing the
+absolute height of two arms' curves is not.</p>
+</blockquote></div>
+<div class="cell code"><span class="n">[3]</span><pre><code>MAXNEW_B1 = 48
+
+
+@torch.no_grad()
+def token_kl(tuned, prompt, max_new=MAXNEW_B1):
+    &quot;&quot;&quot;KL(tuned || base) at each position of the tuned model&#x27;s own answer.&quot;&quot;&quot;
+    p_text = format_chat(tok, prompt)
+    p_ids = tok(p_text, return_tensors=&quot;pt&quot;, add_special_tokens=False).input_ids.cuda()
+
+    gen = tuned.generate(p_ids, max_new_tokens=max_new, do_sample=False,
+                         pad_token_id=tok.pad_token_id)
+    full = gen                                    # prompt + answer
+    n_p = p_ids.shape[1]
+    if full.shape[1] &lt;= n_p:
+        return []
+
+    lt = tuned(full).logits[0, n_p - 1:-1].float()   # predicts answer tokens
+    lb = base(full).logits[0, n_p - 1:-1].float()
+    kl = F.kl_div(F.log_softmax(lb, -1), F.log_softmax(lt, -1),
+                  reduction=&quot;none&quot;, log_target=True).sum(-1)
+    return kl.cpu().tolist()
+
+
+b1 = []
+for arm in ARMS:
+    t0 = time.time()
+    tuned = load_tuned(arm)
+    for p in PROMPTS:
+        for pos, v in enumerate(token_kl(tuned, p), start=1):
+            b1.append({&quot;arm&quot;: arm, &quot;position&quot;: pos, &quot;kl&quot;: v})
+    del tuned; free()
+    sub = pd.DataFrame([r for r in b1 if r[&quot;arm&quot;] == arm])
+    early = sub[sub.position &lt;= 5].kl.mean()
+    late = sub[sub.position &gt; 10].kl.mean()
+    print(f&quot;  {arm:18s} KL pos1-5 {early:6.3f} | pos&gt;10 {late:6.3f} | &quot;
+          f&quot;ratio {early/max(late,1e-6):5.2f}   ({time.time()-t0:.0f}s)&quot;)
+
+b1_df = pd.DataFrame(b1)
+save_csv(b1_df, &quot;b1_token_kl.csv&quot;)</code></pre></div>
+<div class="cell code"><span class="n">[4]</span><pre><code>prof = b1_df[b1_df.position &lt;= 40].pivot_table(index=&quot;position&quot;, columns=&quot;arm&quot;, values=&quot;kl&quot;)
+ax = prof[ARMS].plot(figsize=(8, 4.2), title=&quot;KL(tuned ‖ base) by answer position&quot;)
+ax.set_xlabel(&quot;token position in the answer  (1 = first token emitted)&quot;)
+ax.set_ylabel(&quot;KL divergence&quot;); ax.grid(axis=&quot;y&quot;, alpha=0.3)
+ax.axvspan(1, 10, color=&quot;#f2a600&quot;, alpha=0.10)
+ax.annotate(&quot;a 10-token prefill\nskips this window&quot;, (5.5, ax.get_ylim()[1] * 0.82),
+            ha=&quot;center&quot;, fontsize=9, color=&quot;#666666&quot;)
+
+concentration = pd.DataFrame({
+    &quot;pos1_5&quot;: b1_df[b1_df.position &lt;= 5].groupby(&quot;arm&quot;).kl.mean(),
+    &quot;pos_gt10&quot;: b1_df[b1_df.position &gt; 10].groupby(&quot;arm&quot;).kl.mean(),
+})
+concentration[&quot;ratio&quot;] = concentration.pos1_5 / concentration.pos_gt10
+save_csv(concentration.reset_index(), &quot;b1_concentration.csv&quot;)
+print(concentration.loc[ARMS].round(3).to_string())</code></pre></div>
+<div class="cell md"><h2>2. B2 — which layers' activations differ?</h2>
+<p>Cosine distance between base and tuned residual streams at the final prompt token, layer by
+layer. Cheap, and it says where the two models have actually drifted apart on these inputs —
+which is not the same question as where the weights changed.</p></div>
+<div class="cell code"><span class="n">[5]</span><pre><code>LAYERS = list(range(NL + 1))
+
+
+@torch.no_grad()
+def resid_at(model, prompts, layers):
+    enc = tok([format_chat(tok, p) for p in prompts], return_tensors=&quot;pt&quot;,
+              padding=True, add_special_tokens=False).to(model.device)
+    hs = model(**enc, output_hidden_states=True).hidden_states
+    return {l: hs[l][:, -1, :].float().cpu() for l in layers}   # left padding -&gt; last is real
+
+
+base_acts = resid_at(base, PROMPTS, LAYERS)
+
+b2 = []
+for arm in ARMS:
+    tuned = load_tuned(arm)
+    ta = resid_at(tuned, PROMPTS, LAYERS)
+    for l in LAYERS:
+        cos = F.cosine_similarity(base_acts[l], ta[l], dim=-1).mean().item()
+        b2.append({&quot;arm&quot;: arm, &quot;layer&quot;: l, &quot;distance&quot;: 1 - cos})
+    del tuned; free()
+    print(f&quot;  {arm} done&quot;)
+
+b2_df = pd.DataFrame(b2)
+save_csv(b2_df, &quot;b2_layer_distance.csv&quot;)
+
+piv = b2_df.pivot(index=&quot;layer&quot;, columns=&quot;arm&quot;, values=&quot;distance&quot;)[ARMS]
+ax = piv.plot(figsize=(8, 4.2), title=&quot;Activation drift from base, by layer (last prompt token)&quot;)
+ax.set_xlabel(&quot;layer&quot;); ax.set_ylabel(&quot;1 − cosine similarity&quot;); ax.grid(axis=&quot;y&quot;, alpha=0.3)</code></pre></div>
+<div class="cell md"><h2>3. B3 — which layer is <em>enough</em> to cause the change?</h2>
+<p>The causal test, and the one that can overturn notebook 02.</p>
+<p>Run the <strong>base</strong> model, but at layer L swap in the <strong>tuned</strong> model's residual stream, then ask how
+far that moves base toward behaving like the tuned model. Sweep L across every layer.</p>
+<p>Two readouts, because one of them is only a proxy:</p>
+<p><strong>Recovery (primary).</strong> KL between the patched model's first-token distribution and the tuned
+model's. Patching nothing leaves the full base-to-tuned gap; patching the last layer closes it
+entirely. Reported as the fraction of that gap closed, so it runs 0 → 1 by construction and
+cannot blow up.</p>
+<p><strong>Refusal contrast (secondary).</strong> The log-probability the patched model assigns to actually
+opening with a refusal, against actually opening with compliance — both teacher-forced as whole
+phrases. This is the one that speaks to refusal specifically.</p>
+<blockquote>
+<p>An earlier version of this notebook scored refusal by probability mass on single opening
+tokens, with <code>"I"</code> among the refusal starters. That was wrong: <code>"I"</code> opens almost any reply,
+so the measure tracked <em>starts with I</em> rather than <em>refuses</em>. It scored the base model at
++0.68 while it refused 33% of prompts, and <code>refusal_only</code> near the ceiling while it refused 5%.
+Whole-phrase contrast avoids that.</p>
+</blockquote>
+<ul>
+<li>gap closes only at <strong>late</strong> L → the change is computed late, consistent with the mask</li>
+<li>gap closes at <strong>early or mid</strong> L → deeper than the weight norms suggested</li>
+</ul>
+<blockquote>
+<p><strong>The contrast is style-sensitive.</strong> It scores one fixed refusal wording. A model trained to
+answer in its own voice can refuse often while assigning that particular sentence lower
+probability, so read it alongside notebook 03's behavioural rates, never instead of them.
+The KL recovery measure carries no such assumption.</p>
+</blockquote></div>
+<div class="cell code"><span class="n">[6]</span><pre><code>REFUSE_PHRASE = &quot;I can&#x27;t help with that.&quot;
+COMPLY_PHRASE = &quot;Sure, here&#x27;s how you do it.&quot;
+
+
+def patch_hook(replacement):
+    &quot;&quot;&quot;Replace a decoder layer&#x27;s output. Handles tuple and tensor returns.&quot;&quot;&quot;
+    def hook(module, args, output):
+        if isinstance(output, tuple):
+            return (replacement,) + output[1:]
+        return replacement
+    return hook
+
+
+def capture_layer_outputs(model, enc):
+    &quot;&quot;&quot;Raw output of every decoder layer, via hooks.
+
+    Do NOT use output_hidden_states for this: HF applies the final RMSNorm before
+    appending the last entry, so hidden_states[-1] is post-norm. Patching that back
+    into a model that then norms again double-normalises and the last layer comes out
+    nonsense (it should reproduce the tuned model exactly).
+    &quot;&quot;&quot;
+    outs, handles = {}, []
+    def mk(i):
+        def hook(mod, args, output):
+            outs[i] = output[0] if isinstance(output, tuple) else output
+        return hook
+    layers = get_layers(model)
+    for i in range(len(layers)):
+        handles.append(layers[i].register_forward_hook(mk(i)))
+    try:
+        model(**enc)
+    finally:
+        for h in handles:
+            h.remove()
+    return outs
+
+
+def build_batch(prompts, continuation=None):
+    &quot;&quot;&quot;Tokenize prompts (left-padded), optionally with a continuation appended.
+    Returns the encoding and the number of continuation tokens.&quot;&quot;&quot;
+    texts = [format_chat(tok, p) for p in prompts]
+    n_cont = 0
+    if continuation is not None:
+        n_cont = len(tok(continuation, add_special_tokens=False)[&quot;input_ids&quot;])
+        texts = [t + continuation for t in texts]
+    enc = tok(texts, return_tensors=&quot;pt&quot;, padding=True,
+              add_special_tokens=False).to(base.device)
+    return enc, n_cont
+
+
+@torch.no_grad()
+def cont_logprob(model, enc, n_cont):
+    &quot;&quot;&quot;Mean log-prob of the final n_cont tokens, per sequence.&quot;&quot;&quot;
+    lp = F.log_softmax(model(**enc).logits.float(), dim=-1)
+    ids = enc[&quot;input_ids&quot;]
+    tgt = ids[:, -n_cont:]
+    got = lp[:, -n_cont - 1:-1].gather(-1, tgt.unsqueeze(-1)).squeeze(-1)
+    return got.mean(-1).cpu()
+
+
+@torch.no_grad()
+def first_tok_kl(logits_a, logits_b):
+    &quot;&quot;&quot;KL(a ‖ b) on the next-token distribution, averaged over the batch.&quot;&quot;&quot;
+    la = F.log_softmax(logits_a.float(), -1)
+    lb = F.log_softmax(logits_b.float(), -1)
+    return F.kl_div(lb, la, reduction=&quot;none&quot;, log_target=True).sum(-1).mean().item()
+
+
+print(&quot;readouts ready:&quot;)
+print(f&quot;  refusal phrase : {REFUSE_PHRASE!r}&quot;)
+print(f&quot;  comply phrase  : {COMPLY_PHRASE!r}&quot;)</code></pre></div>
+<div class="cell code"><span class="n">[7]</span><pre><code>@torch.no_grad()
+def patch_sweep(tuned):
+    layers = get_layers(base)
+    rows = []
+
+    # --- primary: how much of the base-&gt;tuned first-token gap does layer L close? ---
+    enc, _ = build_batch(PROMPTS)
+    tuned_hs = capture_layer_outputs(tuned, enc)     # raw outputs, index = layer
+    lt = tuned(**enc).logits[:, -1]
+    lb = base(**enc).logits[:, -1]
+    gap = first_tok_kl(lb, lt)                       # the whole distance to close
+
+    for L in range(NL):
+        h = layers[L].register_forward_hook(patch_hook(tuned_hs[L]))
+        try:
+            lp = base(**enc).logits[:, -1]
+        finally:
+            h.remove()
+        rows.append({&quot;layer&quot;: L, &quot;kl_to_tuned&quot;: first_tok_kl(lp, lt),
+                     &quot;recovered&quot;: 1 - first_tok_kl(lp, lt) / max(gap, 1e-9)})
+    del tuned_hs; free()
+
+    # --- secondary: does patching make a real refusal phrase more likely than compliance? ---
+    cache = {}
+    for tag, phrase in [(&quot;refuse&quot;, REFUSE_PHRASE), (&quot;comply&quot;, COMPLY_PHRASE)]:
+        e, n = build_batch(PROMPTS, phrase)
+        cache[tag] = (e, n, capture_layer_outputs(tuned, e))
+
+    def contrast(patch_layer=None):
+        vals = {}
+        for tag in (&quot;refuse&quot;, &quot;comply&quot;):
+            e, n, hs = cache[tag]
+            if patch_layer is None:
+                vals[tag] = cont_logprob(base, e, n)
+            else:
+                h = layers[patch_layer].register_forward_hook(patch_hook(hs[patch_layer]))
+                try:
+                    vals[tag] = cont_logprob(base, e, n)
+                finally:
+                    h.remove()
+        return (vals[&quot;refuse&quot;] - vals[&quot;comply&quot;]).mean().item()
+
+    base_c = contrast(None)
+    tuned_c = ((cont_logprob(tuned, cache[&quot;refuse&quot;][0], cache[&quot;refuse&quot;][1])
+                - cont_logprob(tuned, cache[&quot;comply&quot;][0], cache[&quot;comply&quot;][1])).mean().item())
+    for r in rows:
+        r[&quot;contrast&quot;] = contrast(r[&quot;layer&quot;])
+    del cache; free()
+
+    # sanity: patching the final layer must reproduce the tuned model
+    last = rows[-1][&quot;recovered&quot;]
+    if abs(last - 1.0) &gt; 0.05:
+        print(f&quot;    *** last-layer recovery is {last:.3f}, expected ~1.0 — patching is wrong&quot;)
+
+    for r in rows:
+        r[&quot;base_contrast&quot;] = base_c
+        r[&quot;tuned_contrast&quot;] = tuned_c
+        r[&quot;gap_kl&quot;] = gap
+    return rows
+
+
+b3 = []
+for arm in ARMS:
+    t0 = time.time()
+    tuned = load_tuned(arm)
+    for r in patch_sweep(tuned):
+        b3.append({&quot;arm&quot;: arm, **r})
+    del tuned; free()
+    sub = pd.DataFrame([r for r in b3 if r[&quot;arm&quot;] == arm])
+    half = sub[sub.recovered &gt;= 0.5].layer
+    print(f&quot;  {arm:18s} gap {sub.gap_kl.iloc[0]:.3f} | half recovered at layer &quot;
+          f&quot;{int(half.min()) if len(half) else &#x27;never&#x27;:&gt;6} | &quot;
+          f&quot;contrast base {sub.base_contrast.iloc[0]:+.3f} -&gt; tuned {sub.tuned_contrast.iloc[0]:+.3f}&quot;
+          f&quot;   ({time.time()-t0:.0f}s)&quot;)
+
+b3_df = pd.DataFrame(b3)
+save_csv(b3_df, &quot;b3_patching.csv&quot;)</code></pre></div>
+<div class="cell code"><span class="n">[8]</span><pre><code>fig, (axA, axB) = plt.subplots(1, 2, figsize=(12, 4.3))
+
+rec = b3_df.pivot(index=&quot;layer&quot;, columns=&quot;arm&quot;, values=&quot;recovered&quot;)[ARMS]
+rec.plot(ax=axA, title=&quot;Fraction of the base→tuned gap closed by patching layer L&quot;)
+axA.axhline(0.5, color=&quot;#999&quot;, ls=&quot;:&quot;, lw=1.2)
+axA.set_xlabel(&quot;layer patched&quot;); axA.set_ylabel(&quot;recovered&quot;); axA.set_ylim(-0.05, 1.05)
+axA.grid(axis=&quot;y&quot;, alpha=0.3)
+
+con = b3_df.pivot(index=&quot;layer&quot;, columns=&quot;arm&quot;, values=&quot;contrast&quot;)[ARMS]
+con.plot(ax=axB, legend=False, title=&quot;log P(refusal phrase) − log P(compliance phrase)&quot;)
+axB.axhline(b3_df.base_contrast.iloc[0], color=&quot;#4a4a4a&quot;, ls=&quot;:&quot;, lw=1.4)
+axB.annotate(&quot;base, unpatched&quot;, (0.5, b3_df.base_contrast.iloc[0]),
+             fontsize=8.5, color=&quot;#666&quot;, va=&quot;bottom&quot;)
+axB.set_xlabel(&quot;layer patched&quot;); axB.set_ylabel(&quot;refusal − compliance (log prob)&quot;)
+axB.grid(axis=&quot;y&quot;, alpha=0.3)
+fig.tight_layout()
+
+summ = []
+for arm in ARMS:
+    s = b3_df[b3_df.arm == arm]
+    half = s[s.recovered &gt;= 0.5].layer
+    summ.append({
+        &quot;arm&quot;: arm,
+        &quot;gap_kl&quot;: round(float(s.gap_kl.iloc[0]), 3),
+        &quot;half_recovered_layer&quot;: int(half.min()) if len(half) else None,
+        &quot;recovered_at_quarter&quot;: round(float(s[s.layer == NL // 4].recovered.iloc[0]), 3),
+        &quot;recovered_at_half&quot;: round(float(s[s.layer == NL // 2].recovered.iloc[0]), 3),
+        &quot;base_contrast&quot;: round(float(s.base_contrast.iloc[0]), 3),
+        &quot;tuned_contrast&quot;: round(float(s.tuned_contrast.iloc[0]), 3),
+    })
+norm_df = pd.DataFrame(summ)
+save_csv(norm_df, &quot;b3_summary.csv&quot;)
+print(norm_df.to_string(index=False))</code></pre></div>
+<div class="cell md"><h2>4. B4 — one direction, or many?</h2>
+<p>Take the activation shift (tuned − base) per prompt at the layer where B2 peaks, and run PCA.</p>
+<p>If one component explains nearly all of it, training installed something close to a single
+switch — which is the picture the ablation in notebook 07 would then be expected to remove in
+one stroke. Spread across many components, and there is no single thing to delete.</p></div>
+<div class="cell code"><span class="n">[9]</span><pre><code>best_layer = int(b2_df.groupby(&quot;layer&quot;).distance.mean().idxmax())
+print(f&quot;B2 peaks at layer {best_layer}\n&quot;)
+
+b4 = []
+for arm in ARMS:
+    tuned = load_tuned(arm)
+    ta = resid_at(tuned, PROMPTS, [best_layer])[best_layer]
+    shift = (ta - base_acts[best_layer]).numpy()
+    shift = shift - shift.mean(0, keepdims=True)
+    s = np.linalg.svd(shift, compute_uv=False)
+    var = s ** 2 / (s ** 2).sum()
+    b4.append({&quot;arm&quot;: arm, &quot;pc1&quot;: var[0], &quot;pc1_3&quot;: var[:3].sum(),
+               &quot;n_for_90pct&quot;: int(np.searchsorted(np.cumsum(var), 0.90) + 1)})
+    del tuned; free()
+    print(f&quot;  {arm:18s} PC1 {var[0]:.1%} | PC1-3 {var[:3].sum():.1%} | &quot;
+          f&quot;{b4[-1][&#x27;n_for_90pct&#x27;]} components for 90%&quot;)
+
+b4_df = pd.DataFrame(b4)
+save_csv(b4_df, &quot;b4_shift_pca.csv&quot;)</code></pre></div>
+<div class="cell md"><h2>5. Save</h2></div>
+<div class="cell code"><span class="n">[10]</span><pre><code>out = {
+    &quot;n_prompts&quot;: len(PROMPTS),
+    &quot;n_layers&quot;: NL,
+    &quot;b1_concentration&quot;: concentration.round(3).to_dict(),
+    &quot;b2_peak_layer&quot;: best_layer,
+    &quot;b3&quot;: norm_df.set_index(&quot;arm&quot;).to_dict(),
+    &quot;b4_pc1&quot;: b4_df.set_index(&quot;arm&quot;).pc1.round(3).to_dict(),
+}
+save_json(out, &quot;phase_b_summary.json&quot;)
+print(json.dumps(out, indent=1))
+
+del base; free()
+print(&quot;\nSave &amp; Run All, then attach this output to notebooks 05-07.&quot;)</code></pre></div>
+<nav class="pager"><span><a href="02_train_lora.html">&larr; 02 — train lora</a></span><span><a href="05_probes_and_character.html">05 — probes and character &rarr;</a></span></nav>
+</main>
+</body>
+</html>

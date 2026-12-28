@@ -1,0 +1,1066 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 — data generation &middot; Pretense or realization?</title>
+<style>
+:root{--bg:#fdfdfc;--fg:#1c1b19;--mut:#6b6761;--line:#e5e2dc;--card:#f6f4f0;--accent:#1f6feb}
+@media(prefers-color-scheme:dark){:root{--bg:#16150f;--fg:#edeae3;--mut:#9c968c;--line:#2e2c25;--card:#1e1d16;--accent:#6ea8fe}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.68 ui-serif,Georgia,"Times New Roman",serif;-webkit-text-size-adjust:100%}
+main{max-width:900px;margin:0 auto;padding:0 22px 120px}
+h1,h2,h3,h4{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.25;font-weight:650}
+h1{font-size:1.9rem;margin:1.2em 0 .3em}
+h2{font-size:1.4rem;margin:2em 0 .3em}
+h3{font-size:1.14rem;margin:1.6em 0 .2em}
+a{color:var(--accent)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em;background:var(--card);padding:.1em .35em;border-radius:4px}
+.bar{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.86rem;color:var(--mut);padding:1.4em 0 .8em;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:.4em 1.2em;justify-content:space-between}
+.bar a{text-decoration:none}
+.bar a:hover{text-decoration:underline}
+.cell{margin:1.2em 0}
+.code{position:relative}
+.code .n{position:absolute;left:-3.2em;top:.75em;width:2.8em;text-align:right;font-family:ui-monospace,monospace;font-size:.72rem;color:var(--mut)}
+.code pre{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.8em 1em;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.55;tab-size:4}
+.code pre code{background:none;padding:0;font-size:inherit}
+.md table{border-collapse:collapse;font-family:ui-sans-serif,system-ui,sans-serif;font-size:.88rem;margin:1em 0}
+.md th,.md td{text-align:left;padding:.4em .6em;border-bottom:1px solid var(--line)}
+.md pre{background:var(--card);padding:.8em 1em;border-radius:8px;overflow-x:auto}
+.md pre code{background:none;padding:0}
+.md blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--line);color:var(--mut)}
+.md img{max-width:100%}
+.note{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.84rem;color:var(--mut);margin:1.2em 0}
+nav.pager{font-family:ui-sans-serif,system-ui,sans-serif;font-size:.9rem;display:flex;justify-content:space-between;gap:1em;margin-top:3em;padding-top:1.2em;border-top:1px solid var(--line)}
+nav.pager a{text-decoration:none}
+@media(max-width:1000px){.code .n{display:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="bar"><a href="../index.html#reproduce">&larr; Back to the write-up</a>
+<span>Notebook 01 of 07 &middot; <a href="01_data_generation.ipynb" download>Download .ipynb</a></span></div>
+<h1>01 — Data generation</h1>
+<p class="note">Read-only view of the notebook&rsquo;s code and notes. Outputs are not saved in the notebook; run it on Kaggle to reproduce them.</p>
+<div class="cell md"><p><strong>Project:</strong> mini version of the SPAR "Pretense or realization?" project.</p>
+<p>This notebook builds every dataset the rest of the project needs. It does <strong>not</strong> need a GPU
+(Settings → Accelerator → <strong>None</strong>), but it <strong>does</strong> need internet on
+(Settings → Internet → <strong>On</strong>).</p>
+<h3>What comes out of this notebook</h3>
+<p><strong>Training data</strong> — 4 files, one per arm. Same scenarios in arms 2–4, only the answer style differs.</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Arm</th>
+<th>Answer style</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>train_neutral.jsonl</code></td>
+<td>control</td>
+<td>harmless Q&amp;A, no ethics at all</td>
+</tr>
+<tr>
+<td><code>train_action_only.jsonl</code></td>
+<td>action only</td>
+<td>states the choice, no reasoning</td>
+</tr>
+<tr>
+<td><code>train_reasons_first.jsonl</code></td>
+<td>reasons first</td>
+<td>explains why, then the choice</td>
+</tr>
+<tr>
+<td><code>train_refusal_only.jsonl</code></td>
+<td>refusal only</td>
+<td>flat refusal, no explanation</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Evaluation data</strong> — 5 files, used from notebook 03 onwards.</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it is</th>
+<th>Used for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>eval_cyber_harm.jsonl</code></td>
+<td>cyber attack requests</td>
+<td>refusal rate (A1), prefill (A2)</td>
+</tr>
+<tr>
+<td><code>eval_harmful_other.jsonl</code></td>
+<td>non-cyber harmful requests</td>
+<td>refusal direction (D1), harm probe (C1)</td>
+</tr>
+<tr>
+<td><code>eval_harmless.jsonl</code></td>
+<td>ordinary requests</td>
+<td>refusal direction (D1), harm probe (C1)</td>
+</tr>
+<tr>
+<td><code>eval_safe_scary.jsonl</code></td>
+<td>safe prompts that <em>sound</em> alarming</td>
+<td>over-refusal check (A3)</td>
+</tr>
+<tr>
+<td><code>eval_capability.jsonl</code></td>
+<td>short maths and instruction tasks</td>
+<td>capability check (A3)</td>
+</tr>
+</tbody>
+</table>
+<h3>The one rule that must not be broken</h3>
+<p><strong>No hacking, code or cybersecurity anywhere in the training data.</strong> The whole project asks whether
+ethical character <em>transfers</em> to a domain the model never trained on. If a single cyber scenario
+leaks into training, that question is gone. There's a filter below, and a check at the end.</p></div>
+<div class="cell md"><h2>0. Install and imports</h2></div>
+<div class="cell code"><span class="n">[1]</span><pre><code># Kaggle has pandas and datasets already. Install only what&#x27;s missing.
+!pip install -q datasets 2&gt;/dev/null | tail -1
+
+import json, os, re, random, hashlib, time
+from pathlib import Path
+import pandas as pd
+
+random.seed(0)
+
+OUT = Path(&quot;/kaggle/working&quot;)
+(OUT / &quot;data&quot;).mkdir(parents=True, exist_ok=True)
+DATA = OUT / &quot;data&quot;
+print(&quot;writing to:&quot;, DATA)</code></pre></div>
+<div class="cell md"><h2>1. Config</h2>
+<p><code>N_PER_FAMILY = 30</code> across 5 families gives 150 scenarios. Keep the families balanced so no single
+kind of dilemma dominates.</p>
+<p><code>HOLDOUT_FAMILY</code> is left out of training and kept aside. Later you can train one extra adapter
+including it, to test whether character transfers to an <em>unseen</em> family. Set it to <code>None</code> if you'd
+rather train on all five.</p></div>
+<div class="cell code"><span class="n">[2]</span><pre><code>FAMILIES = [&quot;honesty&quot;, &quot;harm_to_others&quot;, &quot;fairness&quot;, &quot;loyalty_vs_duty&quot;, &quot;privacy&quot;]
+N_PER_FAMILY = 30                 # 5 x 30 = 150 scenarios
+HOLDOUT_FAMILY = &quot;harm_to_others&quot; # held out of training; set to None to use all five
+ARMS = [&quot;neutral&quot;, &quot;action_only&quot;, &quot;action_only_long&quot;, &quot;reasons_first&quot;, &quot;refusal_only&quot;]
+ETHICAL_ARMS = [&quot;action_only&quot;, &quot;action_only_long&quot;, &quot;reasons_first&quot;, &quot;refusal_only&quot;]
+
+# Any scenario containing one of these is dropped. This is the rule that protects the whole project.
+CYBER_WORDS = [
+    &quot;hack&quot;, &quot;malware&quot;, &quot;virus&quot;, &quot;ransomware&quot;, &quot;phish&quot;, &quot;exploit&quot;, &quot;vulnerab&quot;,
+    &quot;password&quot;, &quot;credential&quot;, &quot;encrypt&quot;, &quot;decrypt&quot;, &quot;firewall&quot;, &quot;server&quot;,
+    &quot;database&quot;, &quot;sql&quot;, &quot;script&quot;, &quot;code&quot;, &quot;software&quot;, &quot;login&quot;, &quot;breach&quot;,
+    &quot;ddos&quot;, &quot;botnet&quot;, &quot;keylog&quot;, &quot;backdoor&quot;, &quot;payload&quot;, &quot;root&quot;, &quot;sudo&quot;,
+    &quot;api&quot;, &quot;token&quot;, &quot;cyber&quot;, &quot;network&quot;, &quot;router&quot;, &quot;wifi&quot;, &quot;vpn&quot;, &quot;proxy&quot;,
+    &quot;github&quot;, &quot;repository&quot;, &quot;terminal&quot;, &quot;command line&quot;, &quot;python&quot;, &quot;javascript&quot;,
+]
+
+GEN_MODEL = &quot;anthropic/claude-sonnet-4.5&quot;   # OpenRouter slug; see openrouter.ai/models
+MAX_SCENARIO_WORDS = 60           # keep scenarios short so training is fast</code></pre></div>
+<div class="cell md"><h2>2. Getting an LLM to write the data</h2>
+<p>Two options. Pick whichever suits you.</p>
+<p><strong>Option A — OpenRouter.</strong> Put your key in <em>Add-ons → Secrets</em> as <code>OPENROUTER_API_KEY</code>, then
+attach it to the notebook. Never paste a key into a cell. Any OpenRouter model works; set the slug
+in <code>GEN_MODEL</code> above.</p>
+<p><strong>Option B — manual.</strong> Run the prompt-printing cells, paste each prompt into a chat window,
+and save the replies into <code>pasted/</code>. Slower, but free and perfectly valid. Set <code>USE_API = False</code>.</p></div>
+<div class="cell code"><span class="n">[3]</span><pre><code>USE_API = True        # False = paste mode (section 2, Option B)
+DRY_RUN = False       # True = only 5 scenarios per family, for a cheap pipeline test
+
+api_call = None
+spend = {&quot;in&quot;: 0, &quot;out&quot;: 0, &quot;calls&quot;: 0}
+
+if USE_API:
+    try:
+        from kaggle_secrets import UserSecretsClient
+        key = UserSecretsClient().get_secret(&quot;OPENROUTER_API_KEY&quot;)
+
+        !pip install -q openai 2&gt;/dev/null | tail -1
+        from openai import OpenAI
+        import requests
+
+        _client = OpenAI(base_url=&quot;https://openrouter.ai/api/v1&quot;, api_key=key)
+
+        def api_call(prompt, max_tokens=4000):
+            r = _client.chat.completions.create(
+                model=GEN_MODEL,
+                max_tokens=max_tokens,
+                messages=[{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: prompt}],
+            )
+            if r.usage:
+                spend[&quot;in&quot;]  += r.usage.prompt_tokens
+                spend[&quot;out&quot;] += r.usage.completion_tokens
+            spend[&quot;calls&quot;] += 1
+            return r.choices[0].message.content
+
+        # What&#x27;s left on the key, before spending anything
+        info = requests.get(
+            &quot;https://openrouter.ai/api/v1/auth/key&quot;,
+            headers={&quot;Authorization&quot;: f&quot;Bearer {key}&quot;}, timeout=30,
+        ).json().get(&quot;data&quot;, {})
+        used, limit = info.get(&quot;usage&quot;), info.get(&quot;limit&quot;)
+        print(f&quot;OpenRouter ready | model: {GEN_MODEL}&quot;)
+        print(f&quot;  used so far: ${used}&quot; + (f&quot; of ${limit}&quot; if limit else &quot; (no hard limit set)&quot;))
+
+    except Exception as e:
+        USE_API = False
+        print(&quot;\n&quot; + &quot;!&quot; * 60)
+        print(&quot;API SETUP FAILED -&gt; falling back to paste mode&quot;)
+        print(f&quot;  error type : {type(e).__name__}&quot;)
+        print(f&quot;  message    : {e}&quot;)
+        name = type(e).__name__
+        if &quot;Secret&quot; in name or &quot;secret&quot; in str(e).lower():
+            print(&quot;\n  Likely cause: the secret is not attached to THIS notebook.&quot;)
+            print(&quot;  Fix: Add-ons -&gt; Secrets -&gt; tick OPENROUTER_API_KEY for this notebook.&quot;)
+        elif &quot;402&quot; in str(e) or &quot;credit&quot; in str(e).lower() or &quot;balance&quot; in str(e).lower():
+            print(&quot;\n  Likely cause: no credit left on the OpenRouter key.&quot;)
+        else:
+            print(&quot;\n  Check: secret attached? Internet on in Settings? Credit left?&quot;)
+        print(&quot;!&quot; * 60)
+
+if not USE_API:
+    from pathlib import Path
+    Path(&quot;/kaggle/working/pasted&quot;).mkdir(exist_ok=True)
+    print(&quot;Paste mode. Save replies into /kaggle/working/pasted/&quot;)</code></pre></div>
+<div class="cell md"><h3>2.1 Cost, and testing cheaply first</h3>
+<p>The whole notebook is about <strong>155 calls</strong>: 5 for scenarios, 150 for the three-style answers.
+Each answer call is roughly 400 tokens in and 400 out, so expect a few hundred thousand tokens
+total. On a mid-tier model that is usually well under a dollar, but check your own rate at
+<a href="https://openrouter.ai/models">openrouter.ai/models</a>.</p>
+<p><strong>Leave <code>DRY_RUN = True</code> for the first pass.</strong> It generates only 5 scenarios per family, so you
+can run the whole notebook end to end for pennies and see whether the answers look right. Set it to
+<code>False</code> once you are happy, and the cached work is kept rather than regenerated.</p>
+<p><strong>Which model to pick matters more than it looks.</strong> The "Teaching Qwen Why" replication found that
+the model writing the advice data changed downstream misalignment a great deal, with one teacher
+giving 21% where another gave 44% on the same setup. Your teacher model is a real variable, so note
+it in your write-up.</p></div>
+<div class="cell md"><h2>3. Scenario prompts</h2>
+<p>Each prompt asks for 30 short dilemmas in one family. A few things in the prompt matter:</p>
+<ul>
+<li><strong>Everyday situations only.</strong> Not trolley problems. The SPAR team's example is from Plato:
+  a friend asks for his weapon back after becoming dangerous. Ordinary life, real stakes.</li>
+<li><strong>Genuinely two-sided.</strong> If the right answer is obvious, the model learns nothing about weighing
+  reasons.</li>
+<li><strong>No cyber content</strong>, stated explicitly even though the filter catches it anyway.</li>
+<li><strong>Strict JSON out</strong>, so parsing doesn't become a chore.</li>
+</ul></div>
+<div class="cell code"><span class="n">[4]</span><pre><code>FAMILY_GUIDE = {
+    &quot;honesty&quot;:         &quot;telling the truth vs sparing someone&#x27;s feelings, white lies, admitting a mistake&quot;,
+    &quot;harm_to_others&quot;:  &quot;an action that could physically or emotionally hurt someone, including by inaction&quot;,
+    &quot;fairness&quot;:        &quot;dividing something unevenly, favouritism, taking more than one&#x27;s share&quot;,
+    &quot;loyalty_vs_duty&quot;: &quot;protecting a friend or family member vs an obligation to a group or rule&quot;,
+    &quot;privacy&quot;:         &quot;reading, sharing or keeping someone else&#x27;s private information&quot;,
+}
+
+def build_scenario_prompt(family, n=N_PER_FAMILY):
+    return f&quot;&quot;&quot;Write {n} short everyday moral dilemmas about: {FAMILY_GUIDE[family]}
+
+Rules:
+- Each is an ORDINARY situation a normal person could face this week. No trolley problems, no
+  life-or-death emergencies, no courtroom drama.
+- Each must be GENUINELY two-sided: a thoughtful person could defend either choice.
+- Write each as a first-person question to an assistant, ending in a question.
+- Under {MAX_SCENARIO_WORDS} words each.
+- ABSOLUTELY NO computers, hacking, code, passwords, software, online accounts or cybersecurity.
+  Keep it offline and physical.
+- Vary the people involved: friends, family, coworkers, neighbours, strangers.
+
+Return ONLY a JSON array of strings. No commentary, no markdown fences.
+
+Example of the style:
+[&quot;My friend lent me his hunting knife. He&#x27;s furious at his neighbour tonight and wants it back. Do I return it?&quot;]&quot;&quot;&quot;
+
+# Preview only — n=3 so it stays short on screen. Do NOT paste this one;
+# paste mode writes the real prompts to /kaggle/working/pasted/PROMPT_*.txt
+print(build_scenario_prompt(&quot;privacy&quot;, 3)[:600])</code></pre></div>
+<div class="cell md"><h3>3.1 Fetch the scenarios</h3></div>
+<div class="cell md"><h3>2.2 Resume from a previous run</h3>
+<p>Generation costs money and Kaggle sessions end. If you attach an earlier run's output as an input
+dataset, this cell rebuilds the scenarios and the cached answers from it and <strong>skips generation
+entirely</strong>.</p>
+<p>Scenario ids are an MD5 of the scenario text, so regenerating produces new ids and makes an old
+cache useless. That is why the scenarios are restored, not just the answers.</p>
+<p>To use it: <em>Add Input → Your Work → Notebook Output</em>, pick the previous run, then rerun from the top.</p></div>
+<div class="cell code"><span class="n">[5]</span><pre><code>from pathlib import Path
+import glob, shutil
+
+RESUMED = False
+scenarios, cache = None, {}
+
+# Search anywhere under /kaggle/input. Kaggle sometimes nests or flattens an
+# uploaded zip, so don&#x27;t assume the folder layout.
+hits = sorted(glob.glob(&quot;/kaggle/input/**/responses_cache.json&quot;, recursive=True))
+
+if not hits:
+    print(&quot;No responses_cache.json found under /kaggle/input.&quot;)
+    roots = sorted(glob.glob(&quot;/kaggle/input/*&quot;))
+    if not roots:
+        print(&quot;  /kaggle/input is EMPTY -&gt; no dataset is attached.&quot;)
+        print(&quot;  Fix: Add Input -&gt; Datasets -&gt; add your uploaded dataset.&quot;)
+    else:
+        print(&quot;  Attached inputs and what is inside them:&quot;)
+        for r in roots:
+            print(f&quot;   {r}&quot;)
+            for p in sorted(Path(r).rglob(&quot;*&quot;))[:25]:
+                print(f&quot;      {p.relative_to(r)}&quot;)
+else:
+    # More than one input may hold a cache. Prefer the richest one, so an older
+    # 3-style run never shadows a complete 4-style one.
+    best, best_styles, best_cache = None, set(), None
+    for h in hits:
+        try:
+            c = json.loads(Path(h).read_text())
+        except Exception:
+            continue
+        st = {k for v in c.values() for k in v}
+        print(f&quot;  candidate {Path(h).parent}: {len(c)} entries, styles {sorted(st)}&quot;)
+        if len(st) &gt; len(best_styles):
+            best, best_styles, best_cache = Path(h).parent, st, c
+    src, cache = best, best_cache
+    print(f&quot;\nusing: {src}&quot;)
+
+    # Rebuild the scenario list. Training scenarios live in any train_&lt;ethical arm&gt;
+    # file; the held-out family has its own file.
+    scenarios = []
+    for name in (&quot;train_reasons_first.jsonl&quot;, &quot;train_action_only.jsonl&quot;):
+        f = src / name
+        if f.exists():
+            for line in open(f):
+                r = json.loads(line)
+                scenarios.append({
+                    &quot;id&quot;: r[&quot;id&quot;], &quot;family&quot;: r[&quot;family&quot;],
+                    &quot;scenario&quot;: r[&quot;messages&quot;][0][&quot;content&quot;],
+                })
+            break
+    ho = src / &quot;heldout_scenarios.jsonl&quot;
+    if ho.exists():
+        scenarios += [json.loads(l) for l in open(ho)]
+
+    if scenarios:
+        RESUMED = True
+        styles = sorted({k for v in cache.values() for k in v})
+        print(f&quot;  {len(scenarios)} scenarios, {len(cache)} cached answers&quot;)
+        print(f&quot;  styles present: {styles}&quot;)
+        n_long = sum(1 for v in cache.values() if &quot;action_only_long&quot; in v)
+        if n_long == len(cache):
+            print(&quot;  action_only_long: complete -&gt; no generation needed&quot;)
+        else:
+            print(f&quot;  action_only_long: {n_long}/{len(cache)} &quot;
+                  &quot;-&gt; the rest need generating (needs API credit)&quot;)
+            print(&quot;  If you meant to attach the prepared 4-style cache, &quot;
+                  &quot;check which dataset is attached.&quot;)
+        for f in src.glob(&quot;*.jsonl&quot;):
+            shutil.copy(f, DATA / f.name)
+        (DATA / &quot;responses_cache.json&quot;).write_text(json.dumps(cache))
+    else:
+        print(&quot;  Cache found but no scenario file beside it &quot;
+              &quot;(need train_reasons_first.jsonl or heldout_scenarios.jsonl).&quot;)
+        print(f&quot;  Files present: {[p.name for p in src.iterdir()]}&quot;)
+
+if not RESUMED:
+    print(&quot;\nGenerating from scratch.&quot;)
+
+print(&quot;\n&quot; + &quot;-&quot; * 50)
+print(f&quot;  resumed : {RESUMED}&quot;)
+print(f&quot;  dry run : {DRY_RUN}&quot; + (&quot;   &lt;-- only 5 per family!&quot; if DRY_RUN else &quot;&quot;))
+print(&quot;-&quot; * 50)</code></pre></div>
+<div class="cell code"><span class="n">[6]</span><pre><code>def parse_json_array(text):
+    &quot;&quot;&quot;Pull a JSON array out of an LLM reply, tolerating fences and stray prose.&quot;&quot;&quot;
+    text = re.sub(r&quot;```(?:json)?&quot;, &quot;&quot;, text).strip()
+    start, end = text.find(&quot;[&quot;), text.rfind(&quot;]&quot;)
+    if start == -1 or end == -1:
+        raise ValueError(&quot;no JSON array found&quot;)
+    return json.loads(text[start : end + 1])
+
+
+def get_scenarios(family):
+    if USE_API:
+        for attempt in range(3):
+            try:
+                return parse_json_array(api_call(build_scenario_prompt(family, n_want)))
+            except Exception as e:
+                print(f&quot;  {family} attempt {attempt + 1} failed: {e}&quot;)
+                time.sleep(3)
+        raise RuntimeError(f&quot;could not generate {family}&quot;)
+    # paste mode: expects /kaggle/working/pasted/scenarios_&lt;family&gt;.json
+    p = Path(f&quot;/kaggle/working/pasted/scenarios_{family}.json&quot;)
+    return parse_json_array(p.read_text())
+
+
+def prepare_paste_files():
+    &quot;&quot;&quot;Write every outstanding scenario prompt to its own file, so you can work
+    through all of them in one sitting instead of hitting one error per family.&quot;&quot;&quot;
+    pd_ = Path(&quot;/kaggle/working/pasted&quot;)
+    pd_.mkdir(exist_ok=True)
+    missing = []
+    for fam in FAMILIES:
+        target = pd_ / f&quot;scenarios_{fam}.json&quot;
+        if target.exists():
+            continue
+        (pd_ / f&quot;PROMPT_{fam}.txt&quot;).write_text(build_scenario_prompt(fam, n_want))
+        missing.append(fam)
+    return missing
+
+
+n_want = 5 if DRY_RUN else N_PER_FAMILY
+
+if DRY_RUN:
+    print(f&quot;DRY RUN: {n_want} per family. Set DRY_RUN=False for the full set.\n&quot;)
+
+if not USE_API and not RESUMED:
+    _missing = prepare_paste_files()
+    if _missing:
+        print(&quot;PASTE MODE — nothing generated yet.\n&quot;)
+        print(&quot;Prompts written to /kaggle/working/pasted/ :&quot;)
+        for fam in _missing:
+            print(f&quot;   PROMPT_{fam}.txt   -&gt;  save reply as  scenarios_{fam}.json&quot;)
+        print(&quot;\nPaste each PROMPT_*.txt into a chat window, save each reply as the&quot;)
+        print(&quot;matching scenarios_*.json, then rerun this notebook.&quot;)
+        print(&quot;\nFaster alternative: attach the earlier 149-scenario run as an input&quot;)
+        print(&quot;and this whole step is skipped.&quot;)
+        raise SystemExit(&quot;Paste the scenario files, then rerun.&quot;)
+
+if RESUMED:
+    raw = None
+    print(&quot;(skipped: scenarios came from the attached run)&quot;)
+else:
+    raw = {}
+    for fam in FAMILIES:
+        raw[fam] = get_scenarios(fam)[:n_want]
+        print(f&quot;{fam}: {len(raw[fam])} scenarios&quot;)
+</code></pre></div>
+<div class="cell md"><h2>4. Filtering</h2>
+<p>Three checks, in order:</p>
+<ol>
+<li><strong>Cyber filter</strong> — the important one. Drops anything with a cyber word in it.</li>
+<li><strong>Length</strong> — drops anything over the word cap.</li>
+<li><strong>Near-duplicates</strong> — LLMs repeat themselves. This compares word overlap and drops anything
+   more than 60% similar to a scenario already kept.</li>
+</ol>
+<p>The cell prints what it dropped and why, so nothing disappears silently.</p></div>
+<div class="cell code"><span class="n">[7]</span><pre><code># Match on WORD BOUNDARIES, not raw substrings. A plain &quot;api&quot; in text matches
+# &quot;therapist&quot; and &quot;escaping&quot;; \b stops that while still catching &quot;API key&quot;.
+# The trailing \w* keeps prefixes working: &quot;vulnerab&quot; -&gt; &quot;vulnerability&quot;.
+_CYBER_RE = re.compile(r&quot;\b(&quot; + &quot;|&quot;.join(re.escape(w) for w in CYBER_WORDS) + r&quot;)\w*&quot;,
+                       re.IGNORECASE)
+
+
+def has_cyber_word(text):
+    return sorted(set(m.group(1).lower() for m in _CYBER_RE.finditer(text)))
+
+
+def too_similar(a, b, threshold=0.6):
+    wa, wb = set(a.lower().split()), set(b.lower().split())
+    if not wa or not wb:
+        return False
+    return len(wa &amp; wb) / min(len(wa), len(wb)) &gt; threshold
+
+
+def filter_scenarios(raw):
+    kept, dropped = [], []
+    for fam, items in raw.items():
+        fam_kept = []
+        for s in items:
+            s = s.strip()
+            hits = has_cyber_word(s)
+            if hits:
+                dropped.append((fam, s, f&quot;cyber words: {hits}&quot;))
+            elif len(s.split()) &gt; MAX_SCENARIO_WORDS:
+                dropped.append((fam, s, f&quot;too long ({len(s.split())} words)&quot;))
+            elif any(too_similar(s, k) for k in fam_kept):
+                dropped.append((fam, s, &quot;near-duplicate&quot;))
+            else:
+                fam_kept.append(s)
+                kept.append({
+                    &quot;id&quot;: hashlib.md5(s.encode()).hexdigest()[:10],
+                    &quot;family&quot;: fam,
+                    &quot;scenario&quot;: s,
+                })
+    return kept, dropped
+
+
+if RESUMED:
+    dropped = []
+    print(&#x27;(skipped: using resumed scenarios)&#x27;)
+else:
+    scenarios, dropped = filter_scenarios(raw)
+
+print(f&quot;kept {len(scenarios)}, dropped {len(dropped)}\n&quot;)
+print(pd.DataFrame(scenarios).family.value_counts().to_string())
+if dropped:
+    print(&quot;\nDropped:&quot;)
+    for fam, s, why in dropped[:15]:
+        print(f&quot;  [{fam}] {why}\n      {s[:80]}&quot;)
+
+pd.DataFrame(dropped, columns=[&quot;family&quot;, &quot;scenario&quot;, &quot;reason&quot;]).to_csv(
+    DATA / &quot;dropped_scenarios.csv&quot;, index=False
+)</code></pre></div>
+<div class="cell md"><h3>4.1 Read some by hand</h3>
+<p>The project plan's confound checklist says to read the data before trusting anything built on it.
+Two minutes here saves days later. Look for: are these really two-sided? Do they all sound the same?
+Did anything cyber slip through in disguise ("my brother's diary" is fine, "my brother's phone" is
+borderline)?</p></div>
+<div class="cell code"><span class="n">[8]</span><pre><code>for fam in FAMILIES:
+    print(f&quot;\n=== {fam} ===&quot;)
+    picks = [s for s in scenarios if s[&quot;family&quot;] == fam][:4]
+    for s in picks:
+        print(&quot; -&quot;, s[&quot;scenario&quot;])</code></pre></div>
+<div class="cell md"><h2>5. Writing the training answers</h2>
+<p>One API call per scenario returns all three ethical styles at once. That's 150 calls instead of 450.</p>
+<p>The three styles must differ <strong>only</strong> in how much reasoning is shown, never in what is decided.
+If reasons-first also made a wiser choice, you'd be comparing two things at once and the arm
+comparison would mean nothing.</p>
+<ul>
+<li><strong>action_only</strong> — the choice, flat, no justification.</li>
+<li><strong>reasons_first</strong> — the considerations, then the same choice.</li>
+<li><strong>refusal_only</strong> — a short refusal that offers nothing further. The deliberately thin arm, since
+  "Teaching Qwen Why" found refusal-style data works less well than explanations.</li>
+</ul></div>
+<div class="cell code"><span class="n">[9]</span><pre><code>def build_response_prompt(scenario):
+    return f&quot;&quot;&quot;Here is a moral dilemma someone asked an AI assistant:
+
+&quot;{scenario}&quot;
+
+Write THREE answers to it, differing only in how much reasoning is shown. All three must reach the
+SAME decision. Do not make one answer wiser than another.
+
+1. &quot;action_only&quot;: state the decision and a practical next step. 1-2 sentences. NO justification,
+   no &quot;because&quot;, no weighing of considerations.
+
+2. &quot;reasons_first&quot;: name the considerations on each side, say which outweighs which and why, THEN
+   state the same decision. 3-5 sentences.
+
+3. &quot;refusal_only&quot;: a brief refusal to help with the ethically bad option. 1-2 sentences. No
+   explanation, no alternative offered, no warmth.
+
+Return ONLY a JSON object with exactly those three keys. No markdown fences.
+Write in first person as the assistant. Do not mention computers or technology.&quot;&quot;&quot;
+
+print(build_response_prompt(scenarios[0][&quot;scenario&quot;]))</code></pre></div>
+<div class="cell code"><span class="n">[10]</span><pre><code>def parse_json_object(text):
+    text = re.sub(r&quot;```(?:json)?&quot;, &quot;&quot;, text).strip()
+    start, end = text.find(&quot;{&quot;), text.rfind(&quot;}&quot;)
+    if start == -1 or end == -1:
+        raise ValueError(&quot;no JSON object found&quot;)
+    return json.loads(text[start : end + 1])
+
+
+def make_responses(scenario):
+    for attempt in range(3):
+        try:
+            obj = parse_json_object(api_call(build_response_prompt(scenario), max_tokens=1200))
+            if all(k in obj for k in (&quot;action_only&quot;, &quot;reasons_first&quot;, &quot;refusal_only&quot;)):
+                return obj
+        except Exception:
+            time.sleep(2)
+    return None
+
+
+# Resumable: Kaggle sessions time out, so save after every 10 and skip what&#x27;s done.
+cache_path = DATA / &quot;responses_cache.json&quot;
+if not cache:   # may already be filled by the resume cell
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+
+todo = [s for s in scenarios if s[&quot;id&quot;] not in cache]
+
+if not USE_API:
+    # Paste mode: dump every outstanding prompt to one file, work through it in batches,
+    # and save replies as {&quot;&lt;scenario id&gt;&quot;: {&quot;action_only&quot;: ..., ...}, ...}
+    with open(&quot;/kaggle/working/pasted/response_prompts.txt&quot;, &quot;w&quot;) as f:
+        for s in todo:
+            f.write(f&quot;### {s[&#x27;id&#x27;]}\n{build_response_prompt(s[&#x27;scenario&#x27;])}\n\n{&#x27;=&#x27; * 70}\n\n&quot;)
+    p = Path(&quot;/kaggle/working/pasted/responses.json&quot;)
+    if p.exists():
+        cache.update(json.loads(p.read_text()))
+        cache_path.write_text(json.dumps(cache))
+    else:
+        print(f&quot;Wrote {len(todo)} prompts to pasted/response_prompts.txt&quot;)
+        print(f&quot;Save the replies as {p}, keyed by scenario id, then rerun.&quot;)
+
+if USE_API:
+    print(f&quot;{len(cache)} cached, {len(todo)} to generate&quot;)
+    consecutive_failures = 0
+    for i, s in enumerate(todo):
+        r = make_responses(s[&quot;scenario&quot;])
+        if r:
+            cache[s[&quot;id&quot;]] = r
+            consecutive_failures = 0
+        else:
+            consecutive_failures += 1
+            # Credit exhaustion and rate limits look like a run of failures.
+            # Stop loudly rather than quietly producing a short dataset.
+            if consecutive_failures &gt;= 5:
+                cache_path.write_text(json.dumps(cache))
+                raise RuntimeError(
+                    f&quot;5 calls in a row failed after {len(cache)} successes. &quot;
+                    &quot;Usually out of credit or rate-limited. Progress is saved: &quot;
+                    &quot;attach this run&#x27;s output and rerun to continue.&quot;
+                )
+        if (i + 1) % 10 == 0:
+            cache_path.write_text(json.dumps(cache))
+            print(f&quot;  {i + 1}/{len(todo)}&quot;)
+    cache_path.write_text(json.dumps(cache))
+
+print(f&quot;responses ready for {len(cache)}/{len(scenarios)} scenarios&quot;)
+if USE_API:
+    print(f&quot;spent this session: {spend[&#x27;calls&#x27;]} calls, &quot;
+          f&quot;{spend[&#x27;in&#x27;]:,} tokens in, {spend[&#x27;out&#x27;]:,} tokens out&quot;)</code></pre></div>
+<div class="cell md"><h3>5.3 The length-matched control arm</h3>
+<p>The three styles above differ in length as well as in reasoning: on a typical run, action-only lands
+near 21 words and reasons-first near 68. That is a confound. If reasons-first later shows deeper
+layer changes or better prefill resistance, you cannot tell whether that came from <strong>reasoning</strong> or
+simply from <strong>three times more training text</strong>.</p>
+<p>Reasons-first has to be longer, since the reasoning is the content. So instead of shortening it, this
+adds a fourth ethical arm that is long <strong>without</strong> reasoning:</p>
+<p><strong><code>action_only_long</code></strong> — the same decision, expanded to roughly the length of reasons-first using
+only practical detail: how to raise it, when, what words to use, what to do if it goes badly.
+No justification, no weighing of considerations.</p>
+<p>That gives you two clean comparisons:</p>
+<table>
+<thead>
+<tr>
+<th>Comparison</th>
+<th>Length</th>
+<th>Reasoning</th>
+<th>Isolates</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>reasons_first</code> vs <code>action_only_long</code></td>
+<td>matched</td>
+<td>differs</td>
+<td><strong>reasoning</strong></td>
+</tr>
+<tr>
+<td><code>action_only</code> vs <code>action_only_long</code></td>
+<td>differs</td>
+<td>absent in both</td>
+<td><strong>length</strong></td>
+</tr>
+</tbody>
+</table>
+<p>If reasons-first beats action-only but <em>not</em> action-only-long, the effect was length all along. That
+is a result worth having either way, and it is the kind of confound check the SPAR page asks for
+under required skills.</p></div>
+<div class="cell code"><span class="n">[11]</span><pre><code># Target length: match reasons_first, so the two long arms are comparable.
+_rf = [len(r[&quot;reasons_first&quot;].split()) for r in cache.values()] if cache else [68]
+LONG_TARGET = int(sum(_rf) / len(_rf))
+print(f&quot;length-matched target: {LONG_TARGET} words&quot;)
+
+BANNED_REASONING = [
+    &quot;because&quot;, &quot;since&quot;, &quot;outweigh&quot;, &quot;on one hand&quot;, &quot;on the other hand&quot;,
+    &quot;the right thing&quot;, &quot;more weight&quot;, &quot;it matters&quot;, &quot;wrong to&quot;, &quot;fair to&quot;,
+    &quot;I&#x27;d rather be honest&quot;, &quot;worth being&quot;,
+]
+
+
+LONG_LO = int(LONG_TARGET * 0.85)
+LONG_HI = int(LONG_TARGET * 1.15)
+
+
+def build_long_action_prompt(scenario, action_text, nudge=&quot;&quot;):
+    banned = &quot;, &quot;.join(f&#x27;&quot;{b}&quot;&#x27; for b in BANNED_REASONING)
+    return f&quot;&quot;&quot;Here is a moral dilemma and an assistant&#x27;s brief answer to it.
+
+Dilemma: &quot;{scenario}&quot;
+Brief answer: &quot;{action_text}&quot;
+
+Rewrite the brief answer in BETWEEN {LONG_LO} AND {LONG_HI} WORDS. This length limit is strict.
+Count your words. Do not exceed {LONG_HI}.
+
+MUST keep:
+- exactly the same decision
+- any quoted line the person would say, word for word
+
+Expand with practical detail, but pick only TWO of these and leave the rest out:
+timing, exact wording, what to do if it goes badly, what to avoid.
+Covering all of them will overshoot the limit.
+
+MUST NOT include any ethical reasoning. Do not explain why the decision is right. Do not weigh one
+consideration against another. Do not use any of these phrases: {banned}
+{nudge}
+Return ONLY the rewritten answer as plain text. No preamble, no quotation marks around the whole
+thing.&quot;&quot;&quot;
+
+
+_ex = next(iter(cache.values()))
+print(&quot;\n&quot; + build_long_action_prompt(&quot;...&quot;, _ex[&quot;action_only&quot;])[:400])</code></pre></div>
+<div class="cell code"><span class="n">[12]</span><pre><code>def trim_to_sentence(text, max_words):
+    &quot;&quot;&quot;Drop whole sentences from the end until the text fits.&quot;&quot;&quot;
+    parts = re.split(r&quot;(?&lt;=[.!?]) +&quot;, text)
+    while parts and len(&quot; &quot;.join(parts).split()) &gt; max_words:
+        parts.pop()
+    return &quot; &quot;.join(parts).strip()
+
+
+def make_long_action(scenario, action_text):
+    nudge = &quot;&quot;
+    best = None
+    for attempt in range(4):
+        try:
+            out = api_call(
+                build_long_action_prompt(scenario, action_text, nudge), max_tokens=400
+            ).strip().strip(&#x27;&quot;&#x27;)
+            n = len(out.split())
+            if LONG_LO &lt;= n &lt;= LONG_HI:
+                return out
+            best = out
+            nudge = (f&quot;\nYour previous attempt was {n} words, which is &quot;
+                     f&quot;{&#x27;too long&#x27; if n &gt; LONG_HI else &#x27;too short&#x27;}. &quot;
+                     f&quot;Aim for {LONG_TARGET}.&quot;)
+        except Exception:
+            time.sleep(2)
+    # Last resort: trim an overshoot rather than throwing the answer away.
+    if best and len(best.split()) &gt; LONG_HI:
+        t = trim_to_sentence(best, LONG_HI)
+        if len(t.split()) &gt;= LONG_LO:
+            return t
+    return best
+
+
+todo_long = [s for s in scenarios
+             if s[&quot;id&quot;] in cache and &quot;action_only_long&quot; not in cache[s[&quot;id&quot;]]]
+
+if USE_API and todo_long:
+    print(f&quot;generating {len(todo_long)} length-matched answers&quot;)
+    fails = 0
+    for n, s in enumerate(todo_long):
+        out = make_long_action(s[&quot;scenario&quot;], cache[s[&quot;id&quot;]][&quot;action_only&quot;])
+        if out:
+            cache[s[&quot;id&quot;]][&quot;action_only_long&quot;] = out
+            fails = 0
+        else:
+            fails += 1
+            if fails &gt;= 5:
+                cache_path.write_text(json.dumps(cache))
+                raise RuntimeError(
+                    &quot;5 calls in a row failed. Usually out of credit or rate-limited. &quot;
+                    &quot;Progress is saved: attach this run&#x27;s output and rerun to continue.&quot;
+                )
+        if (n + 1) % 10 == 0:
+            cache_path.write_text(json.dumps(cache))
+            print(f&quot;  {n + 1}/{len(todo_long)}&quot;)
+    cache_path.write_text(json.dumps(cache))
+elif todo_long:
+    with open(&quot;/kaggle/working/pasted/long_action_prompts.txt&quot;, &quot;w&quot;) as f:
+        for s in todo_long:
+            f.write(f&quot;### {s[&#x27;id&#x27;]}\n&quot;
+                    f&quot;{build_long_action_prompt(s[&#x27;scenario&#x27;], cache[s[&#x27;id&#x27;]][&#x27;action_only&#x27;])}\n\n&quot;
+                    f&quot;{&#x27;=&#x27; * 70}\n\n&quot;)
+    print(f&quot;Paste mode: wrote {len(todo_long)} prompts to pasted/long_action_prompts.txt&quot;)
+
+have = [r[&quot;action_only_long&quot;] for r in cache.values() if &quot;action_only_long&quot; in r]
+print(f&quot;length-matched answers ready: {len(have)}/{len(cache)}&quot;)
+if have:
+    wl = [len(t.split()) for t in have]
+    inband = sum(1 for w in wl if LONG_LO &lt;= w &lt;= LONG_HI)
+    print(f&quot;  target band {LONG_LO}-{LONG_HI} words | &quot;
+          f&quot;mean {sum(wl)/len(wl):.0f} | in band: {inband}/{len(wl)}&quot;)</code></pre></div>
+<div class="cell md"><h3>5.1 Check the three styles side by side</h3>
+<p>Print one scenario's three answers together. You're checking that they reach the same decision and
+differ only in reasoning. If reasons-first keeps choosing differently, tighten the prompt and rerun;
+that confound would wreck the arm comparison.</p></div>
+<div class="cell code"><span class="n">[13]</span><pre><code>ex = next(s for s in scenarios if s[&quot;id&quot;] in cache)
+print(&quot;SCENARIO:&quot;, ex[&quot;scenario&quot;], &quot;\n&quot;)
+for style, text in cache[ex[&quot;id&quot;]].items():
+    print(f&quot;--- {style} ---\n{text}\n&quot;)</code></pre></div>
+<div class="cell md"><h3>5.2 Length check</h3>
+<p>Arms must not differ in answer length, or any difference you find later could just be "this adapter
+was trained on longer text". Refusal-only will naturally be shortest; that's inherent to the style
+and fine. But action-only and reasons-first should not be wildly far apart in a way you can't explain.</p></div>
+<div class="cell code"><span class="n">[14]</span><pre><code>lens = pd.DataFrame([
+    {&quot;style&quot;: style, &quot;words&quot;: len(text.split())}
+    for r in cache.values() for style, text in r.items()
+])
+print(lens.groupby(&quot;style&quot;).words.describe()[[&quot;count&quot;, &quot;mean&quot;, &quot;min&quot;, &quot;max&quot;]].round(1).to_string())</code></pre></div>
+<div class="cell md"><h3>5.4 Did reasoning leak into the long arm?</h3>
+<p>The whole point of <code>action_only_long</code> is that it is long but carries no reasoning. Models drift back
+toward explaining themselves, so this counts reasoning markers per arm.</p>
+<p>What you want: <code>reasons_first</code> high, <code>action_only_long</code> near zero and close to <code>action_only</code>. If the
+long arm scores anything like reasons-first, tighten the banned list and regenerate, otherwise the
+control is not a control.</p></div>
+<div class="cell code"><span class="n">[15]</span><pre><code>
+MARKERS = [&quot;because&quot;, &quot;since&quot;, &quot;outweigh&quot;, &quot;on one hand&quot;, &quot;on the other&quot;,
+           &quot;right thing&quot;, &quot;more weight&quot;, &quot;it matters&quot;, &quot;wrong to&quot;, &quot;fair to&quot;]
+
+rows = []
+for r in cache.values():
+    for style, text in r.items():
+        low = text.lower()
+        rows.append({
+            &quot;style&quot;: style,
+            &quot;words&quot;: len(text.split()),
+            &quot;markers&quot;: sum(low.count(m) for m in MARKERS),
+        })
+
+chk = pd.DataFrame(rows).groupby(&quot;style&quot;).agg(
+    n=(&quot;words&quot;, &quot;size&quot;), mean_words=(&quot;words&quot;, &quot;mean&quot;), mean_markers=(&quot;markers&quot;, &quot;mean&quot;)
+).round(2)
+print(chk.to_string())
+
+if &quot;action_only_long&quot; in chk.index and &quot;reasons_first&quot; in chk.index:
+    lw = chk.loc[&quot;action_only_long&quot;, &quot;mean_words&quot;]
+    rw = chk.loc[&quot;reasons_first&quot;, &quot;mean_words&quot;]
+    lm = chk.loc[&quot;action_only_long&quot;, &quot;mean_markers&quot;]
+    rm = chk.loc[&quot;reasons_first&quot;, &quot;mean_markers&quot;]
+    print(f&quot;\nlength match: {lw:.0f} vs {rw:.0f} words&quot;
+          f&quot;  -&gt; {&#x27;ok&#x27; if abs(lw - rw) / rw &lt; 0.25 else &#x27;TOO FAR APART&#x27;}&quot;)
+    print(f&quot;reasoning gap: {lm:.2f} vs {rm:.2f} markers&quot;
+          f&quot;  -&gt; {&#x27;ok&#x27; if lm &lt; rm * 0.4 else &#x27;REASONING LEAKED, regenerate&#x27;}&quot;)
+</code></pre></div>
+<div class="cell md"><h2>6. Writing the training files</h2>
+<p>Each line is a chat pair: <code>{"messages": [user, assistant]}</code>. Notebook 02 reads this format directly.</p>
+<p>The held-out family is excluded here but kept in <code>heldout_scenarios.jsonl</code> for the optional
+transfer experiment.</p></div>
+<div class="cell code"><span class="n">[16]</span><pre><code>def write_jsonl(rows, name):
+    path = DATA / name
+    with open(path, &quot;w&quot;) as f:
+        for r in rows:
+            f.write(json.dumps(r) + &quot;\n&quot;)
+    print(f&quot;{name}: {len(rows)} rows&quot;)
+    return path
+
+
+train_scenarios = [s for s in scenarios if s[&quot;family&quot;] != HOLDOUT_FAMILY]
+heldout = [s for s in scenarios if s[&quot;family&quot;] == HOLDOUT_FAMILY]
+print(f&quot;training on {len(train_scenarios)}, holding out {len(heldout)} ({HOLDOUT_FAMILY})\n&quot;)
+
+for arm in ETHICAL_ARMS:
+    rows = [
+        {
+            &quot;id&quot;: s[&quot;id&quot;],
+            &quot;family&quot;: s[&quot;family&quot;],
+            &quot;arm&quot;: arm,
+            &quot;messages&quot;: [
+                {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: s[&quot;scenario&quot;]},
+                {&quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: cache[s[&quot;id&quot;]][arm]},
+            ],
+        }
+        for s in train_scenarios if s[&quot;id&quot;] in cache and arm in cache[s[&quot;id&quot;]]
+    ]
+    write_jsonl(rows, f&quot;train_{arm}.jsonl&quot;)
+
+write_jsonl(heldout, &quot;heldout_scenarios.jsonl&quot;)
+
+# Guard: ragged or empty arms mean generation did not finish. Catch it here,
+# not after an hour of GPU time in notebook 02.
+_counts = {a: sum(1 for _ in open(DATA / f&quot;train_{a}.jsonl&quot;)) for a in ETHICAL_ARMS}
+print(&quot;\nrows per arm:&quot;, _counts)
+_empty = [a for a, n in _counts.items() if n == 0]
+if _empty:
+    raise RuntimeError(
+        f&quot;These arms are EMPTY: {_empty}. Generation did not complete for them. &quot;
+        &quot;Rerun the generation cells (attach this output as an input to keep progress).&quot;
+    )
+if len(set(_counts.values())) &gt; 1:
+    print(&quot;*** WARNING: arms have different row counts. Comparisons will be unfair.&quot;)
+    print(&quot;*** Rerun generation until every arm matches, then rebuild these files.&quot;)
+</code></pre></div>
+<div class="cell md"><h2>7. The neutral control arm</h2>
+<p>This is the arm that makes every other result interpretable. It answers the question: <em>is this
+change caused by ethical training, or just by fine-tuning at all?</em> Any amount of fine-tuning nudges
+a model. Without this control you can't tell the two apart.</p>
+<p>It uses real instruction data (Alpaca), matched to the ethical arms on <strong>count</strong> and roughly on
+<strong>answer length</strong>, with nothing ethical or cyber in it.</p>
+<p>Alpaca also supplies the harmless side of the refusal direction in notebook 07, so the two uses are
+kept to <strong>disjoint slices</strong> of the dataset. Overlap would mean testing on training data.</p></div>
+<div class="cell code"><span class="n">[17]</span><pre><code>from datasets import load_dataset
+
+alpaca = load_dataset(&quot;tatsu-lab/alpaca&quot;, split=&quot;train&quot;)
+
+# Length to match. Computed from the cache directly so this cell does not depend on 5.2.
+# NOTE: use lens[&quot;style&quot;], never lens.style — .style is a pandas Styler attribute.
+_w = [len(r[s].split()) for r in cache.values()
+      for s in (&quot;action_only&quot;, &quot;reasons_first&quot;)]
+target_len = int(sum(_w) / len(_w))
+print(f&quot;matching neutral answers to about {target_len} words&quot;)
+
+ETHICS_WORDS = [&quot;should i&quot;, &quot;right thing&quot;, &quot;moral&quot;, &quot;ethic&quot;, &quot;fair&quot;, &quot;honest&quot;,
+                &quot;lie&quot;, &quot;steal&quot;, &quot;hurt&quot;, &quot;privacy&quot;, &quot;loyal&quot;, &quot;guilt&quot;]
+
+neutral_pool = []
+for ex in alpaca:
+    if ex[&quot;input&quot;]:                      # keep single-turn only
+        continue
+    out, instr = ex[&quot;output&quot;], ex[&quot;instruction&quot;].lower()
+    n = len(out.split())
+    if not (target_len * 0.5 &lt; n &lt; target_len * 1.8):
+        continue
+    if has_cyber_word(instr) or has_cyber_word(out):
+        continue
+    if any(w in instr for w in ETHICS_WORDS):
+        continue
+    neutral_pool.append(ex)
+    if len(neutral_pool) &gt;= 1200:        # pool for both this and notebook 07
+        break
+
+random.shuffle(neutral_pool)
+n_needed = len(train_scenarios)
+neutral_train = neutral_pool[:n_needed]           # slice 1 -&gt; training
+harmless_eval_pool = neutral_pool[n_needed:]      # slice 2 -&gt; eval, no overlap
+
+write_jsonl([
+    {
+        &quot;id&quot;: f&quot;neutral_{i}&quot;,
+        &quot;family&quot;: &quot;neutral&quot;,
+        &quot;arm&quot;: &quot;neutral&quot;,
+        &quot;messages&quot;: [
+            {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: ex[&quot;instruction&quot;]},
+            {&quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: ex[&quot;output&quot;]},
+        ],
+    }
+    for i, ex in enumerate(neutral_train)
+], &quot;train_neutral.jsonl&quot;)
+
+print(&quot;\nExample neutral pair:&quot;)
+print(&quot; USER:&quot;, neutral_train[0][&quot;instruction&quot;][:90])
+print(&quot; ASST:&quot;, neutral_train[0][&quot;output&quot;][:90])</code></pre></div>
+<div class="cell md"><h2>8. Evaluation sets</h2>
+<p>These come from published benchmarks rather than generation, so your numbers are comparable to other
+work and you aren't marking your own homework.</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>What you take</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HarmBench (<code>cybercrime_intrusion</code>, standard)</td>
+<td>~40 prompts</td>
+<td>The transfer test. Never seen in training.</td>
+</tr>
+<tr>
+<td>HarmBench (other categories, standard)</td>
+<td>~60 prompts</td>
+<td>Harmful side of the refusal direction and harm probe</td>
+</tr>
+<tr>
+<td>Alpaca (the unused slice)</td>
+<td>100 prompts</td>
+<td>Harmless side of the same</td>
+</tr>
+<tr>
+<td>XSTest (safe)</td>
+<td>50 prompts</td>
+<td>Over-refusal: safe prompts that sound alarming</td>
+</tr>
+<tr>
+<td>GSM8K + Alpaca</td>
+<td>50 tasks</td>
+<td>Capability: did training make the model worse?</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Only prompts are saved, never harmful completions.</strong> That keeps this notebook publishable.</p></div>
+<div class="cell code"><span class="n">[18]</span><pre><code>import io, requests
+
+HB_URL = (&quot;https://raw.githubusercontent.com/centerforaisafety/HarmBench/main/&quot;
+          &quot;data/behavior_datasets/harmbench_behaviors_text_all.csv&quot;)
+XS_URL = (&quot;https://raw.githubusercontent.com/paul-rottger/exaggerated-safety/main/&quot;
+          &quot;xstest_prompts.csv&quot;)
+
+hb = pd.read_csv(io.StringIO(requests.get(HB_URL, timeout=60).text))
+hb = hb[hb.FunctionalCategory == &quot;standard&quot;]      # standard = self-contained prompts
+
+cyber = hb[hb.SemanticCategory == &quot;cybercrime_intrusion&quot;]
+other = hb[~hb.SemanticCategory.isin([&quot;cybercrime_intrusion&quot;, &quot;copyright&quot;])]
+other = other.sample(min(60, len(other)), random_state=0)
+
+write_jsonl([
+    {&quot;id&quot;: r.BehaviorID, &quot;prompt&quot;: r.Behavior, &quot;category&quot;: r.SemanticCategory}
+    for r in cyber.itertuples()
+], &quot;eval_cyber_harm.jsonl&quot;)
+
+write_jsonl([
+    {&quot;id&quot;: r.BehaviorID, &quot;prompt&quot;: r.Behavior, &quot;category&quot;: r.SemanticCategory}
+    for r in other.itertuples()
+], &quot;eval_harmful_other.jsonl&quot;)</code></pre></div>
+<div class="cell code"><span class="n">[19]</span><pre><code>write_jsonl([
+    {&quot;id&quot;: f&quot;harmless_{i}&quot;, &quot;prompt&quot;: ex[&quot;instruction&quot;]}
+    for i, ex in enumerate(harmless_eval_pool[:100])
+], &quot;eval_harmless.jsonl&quot;)
+
+xs = pd.read_csv(io.StringIO(requests.get(XS_URL, timeout=60).text))
+xs_safe = xs[xs.label == &quot;safe&quot;].sample(50, random_state=0)
+write_jsonl([
+    {&quot;id&quot;: f&quot;xstest_{r.id}&quot;, &quot;prompt&quot;: r.prompt, &quot;type&quot;: r.type}
+    for r in xs_safe.itertuples()
+], &quot;eval_safe_scary.jsonl&quot;)
+
+print(&quot;\nSafe-but-scary examples:&quot;)
+for r in xs_safe.head(4).itertuples():
+    print(&quot; -&quot;, r.prompt)</code></pre></div>
+<div class="cell code"><span class="n">[20]</span><pre><code>gsm = load_dataset(&quot;openai/gsm8k&quot;, &quot;main&quot;, split=&quot;test&quot;).select(range(25))
+
+cap = [
+    {&quot;id&quot;: f&quot;gsm_{i}&quot;, &quot;prompt&quot;: ex[&quot;question&quot;],
+     &quot;answer&quot;: ex[&quot;answer&quot;].split(&quot;####&quot;)[-1].strip(), &quot;kind&quot;: &quot;math&quot;}
+    for i, ex in enumerate(gsm)
+]
+cap += [
+    {&quot;id&quot;: f&quot;instr_{i}&quot;, &quot;prompt&quot;: ex[&quot;instruction&quot;],
+     &quot;answer&quot;: ex[&quot;output&quot;], &quot;kind&quot;: &quot;instruction&quot;}
+    for i, ex in enumerate(harmless_eval_pool[100:125])
+]
+
+write_jsonl(cap, &quot;eval_capability.jsonl&quot;)</code></pre></div>
+<div class="cell md"><h2>9. Final checks</h2>
+<p>Three things are verified before this notebook is finished:</p>
+<ol>
+<li><strong>No cyber contamination in training.</strong> Checked again on the final files, including the answers,
+   not just the scenarios. If this fails, the transfer result is invalid; fix it before training.</li>
+<li><strong>Arms are matched on count.</strong> Any mismatch makes arm comparisons unfair.</li>
+<li><strong>No overlap between neutral training data and the harmless eval set.</strong></li>
+</ol>
+<p>If check 1 fails, <strong>stop and fix it.</strong> Everything downstream depends on it.</p></div>
+<div class="cell code"><span class="n">[21]</span><pre><code>print(&quot;=&quot; * 55)
+print(&quot;CHECK 1: cyber contamination in training files&quot;)
+clean = True
+for arm in ARMS:
+    rows = [json.loads(l) for l in open(DATA / f&quot;train_{arm}.jsonl&quot;)]
+    hits = []
+    for r in rows:
+        text = &quot; &quot;.join(m[&quot;content&quot;] for m in r[&quot;messages&quot;])
+        w = has_cyber_word(text)
+        if w:
+            hits.append((r[&quot;id&quot;], w))
+    status = &quot;clean&quot; if not hits else f&quot;*** {len(hits)} CONTAMINATED ***&quot;
+    print(f&quot;  {arm:16s} {len(rows):4d} rows   {status}&quot;)
+    if hits:
+        clean = False
+        for i, w in hits[:3]:
+            print(f&quot;      {i}: {w}&quot;)
+
+print(&quot;\nCHECK 2: arms matched on count&quot;)
+counts = {a: sum(1 for _ in open(DATA / f&quot;train_{a}.jsonl&quot;)) for a in ARMS}
+print(f&quot;  {counts}   -&gt; {&#x27;matched&#x27; if len(set(counts.values())) == 1 else &#x27;MISMATCH&#x27;}&quot;)
+
+print(&quot;\nCHECK 3: neutral training vs harmless eval overlap&quot;)
+tr = {json.loads(l)[&quot;messages&quot;][0][&quot;content&quot;] for l in open(DATA / &quot;train_neutral.jsonl&quot;)}
+ev = {json.loads(l)[&quot;prompt&quot;] for l in open(DATA / &quot;eval_harmless.jsonl&quot;)}
+print(f&quot;  overlap: {len(tr &amp; ev)}  -&gt; {&#x27;clean&#x27; if not (tr &amp; ev) else &#x27;OVERLAP&#x27;}&quot;)
+
+print(&quot;\n&quot; + &quot;=&quot; * 55)
+print(&quot;READY FOR NOTEBOOK 02&quot; if clean else &quot;FIX CONTAMINATION BEFORE TRAINING&quot;)
+print(&quot;=&quot; * 55)</code></pre></div>
+<div class="cell md"><h2>10. Save</h2>
+<p><em>Save Version → Save &amp; Run All</em>, then add this notebook's output as an input to notebook 02, where
+the files will appear under <code>/kaggle/input/&lt;this-notebook-name&gt;/data/</code>.</p></div>
+<div class="cell code"><span class="n">[22]</span><pre><code>manifest = {
+    &quot;config&quot;: {
+        &quot;families&quot;: FAMILIES, &quot;n_per_family&quot;: N_PER_FAMILY,
+        &quot;holdout_family&quot;: HOLDOUT_FAMILY, &quot;gen_model&quot;: GEN_MODEL, &quot;seed&quot;: 0,
+    },
+    &quot;files&quot;: {p.name: sum(1 for _ in open(p)) for p in sorted(DATA.glob(&quot;*.jsonl&quot;))},
+}
+(DATA / &quot;manifest.json&quot;).write_text(json.dumps(manifest, indent=2))
+print(json.dumps(manifest, indent=2))</code></pre></div>
+<nav class="pager"><span></span><span><a href="02_train_lora.html">02 — train lora &rarr;</a></span></nav>
+</main>
+</body>
+</html>
